@@ -3,6 +3,14 @@ import Testing
 @testable import Swiftdansi
 @testable import SwiftdansiCLI
 
+private func resetsBoldBefore(_ marker: String, in line: String) -> Bool {
+    guard let markerRange = line.range(of: marker),
+          let boldRange = line.range(of: "\u{001B}[1m"),
+          boldRange.lowerBound < markerRange.lowerBound
+    else { return false }
+    return line[boldRange.upperBound..<markerRange.lowerBound].contains("\u{001B}[0m")
+}
+
 private func containsScalarSequence(_ needle: String, in haystack: String) -> Bool {
     let values = haystack.unicodeScalars.map(\.value)
     let target = needle.unicodeScalars.map(\.value)
@@ -331,6 +339,93 @@ struct RenderingTests {
         let out = strip(md, options: RenderOptions(wrap: true, width: 10, tableTruncate: false))
         #expect(out.contains("Supercalifragilistic"))
         #expect(!out.contains("…"))
+    }
+
+    @Test
+    func `wrapped table cells close sgr before the next cell`() throws {
+        let md = """
+        | A | B |
+        | --- | --- |
+        | **hello bold words that wrap across the column** | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(wrap: true, width: 80, color: true, tableTruncate: false))
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let shared = try #require(lines.first { line in
+            let plain = stripANSI(line)
+            return plain.contains("hello") && plain.contains("next")
+        })
+        #expect(!stripANSI(shared).contains("column"))
+        #expect(resetsBoldBefore("next", in: shared))
+
+        let continued = try #require(lines.first { stripANSI($0).contains("column") })
+        let bold = try #require(continued.range(of: "\u{001B}[1m"))
+        let column = try #require(continued.range(of: "column"))
+        #expect(bold.lowerBound < column.lowerBound)
+        let afterColumn = continued[column.upperBound...]
+        #expect(afterColumn.contains("\u{001B}[0m"))
+    }
+
+    @Test
+    func `wrapped table cells reopen bold under a cell style`() throws {
+        var theme = Themes.default
+        theme.tableCell = StyleIntent(dim: true)
+        let md = """
+        | A | B |
+        | --- | --- |
+        | **hello bold words that wrap across the column** | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(
+                wrap: true,
+                width: 80,
+                color: true,
+                customTheme: theme,
+                tableTruncate: false))
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let continued = try #require(lines.first { stripANSI($0).contains("column") })
+        let bold = try #require(continued.range(of: "\u{001B}[1m"))
+        let column = try #require(continued.range(of: "column"))
+        #expect(bold.lowerBound < column.lowerBound)
+    }
+
+    @Test
+    func `wrapped table cells close osc8 before the next cell`() throws {
+        let url = "https://example.com/docs"
+        let md = """
+        | A | B |
+        | --- | --- |
+        | [hello bold words that wrap across the column](\(url)) | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(
+                wrap: true,
+                width: 80,
+                hyperlinks: true,
+                color: true,
+                tableTruncate: false))
+        let open = "\u{001B}]8;;\(url)\u{0007}"
+        let close = "\u{001B}]8;;\u{0007}"
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let shared = try #require(lines.first { line in
+            let plain = stripANSI(line)
+            return plain.contains("hello") && plain.contains("next")
+        })
+        #expect(!stripANSI(shared).contains("column"))
+        let next = try #require(shared.range(of: "next"))
+        let opened = try #require(shared.range(of: open))
+        let closed = try #require(shared.range(of: close))
+        #expect(opened.lowerBound < closed.lowerBound)
+        #expect(closed.upperBound <= next.lowerBound)
+
+        let continued = try #require(lines.first { stripANSI($0).contains("column") })
+        let continuedOpen = try #require(continued.range(of: open))
+        let column = try #require(continued.range(of: "column"))
+        #expect(continuedOpen.lowerBound < column.lowerBound)
+        #expect(continued[column.upperBound...].contains(close))
     }
 
     @Test

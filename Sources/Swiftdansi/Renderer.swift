@@ -377,7 +377,8 @@ private func renderTable(_ table: Table, ctx: RenderContext) -> [String] {
                 cell
             }
             let wrapped = wrapText(truncated, width: ctx.options.wrap ? target : Int.max / 2, wrap: ctx.options.wrap)
-            return wrapped.map { line in
+            let balanced = balanceWrappedCellLines(wrapped)
+            return balanced.map { line in
                 padCell(line, width: widths[idx], align: alignments[safe: idx] ?? .left, padding: pad)
             }
         }
@@ -751,6 +752,177 @@ private func updateANSIState(
     guard let separator = payload.firstIndex(of: ";") else { return }
     let isOpen = !payload[payload.index(after: separator)...].isEmpty
     activeHyperlinkTerminator = isOpen ? ansiOSCTerminator(in: sequence) : nil
+}
+
+private struct CarriedANSISpan {
+    private enum Piece {
+        case sgr(String)
+        case link(open: String, terminator: ANSIOSCTerminator)
+    }
+
+    private var pieces: [Piece] = []
+
+    var reopenPrefix: String {
+        self.pieces.map { piece in
+            switch piece {
+            case let .sgr(sequence):
+                sequence
+            case let .link(open, _):
+                open
+            }
+        }.joined()
+    }
+
+    var closeSuffix: String {
+        var suffix = ""
+        var closedSGR = false
+        for piece in self.pieces.reversed() {
+            switch piece {
+            case .sgr:
+                if !closedSGR {
+                    suffix += "\u{001B}[0m"
+                    closedSGR = true
+                }
+            case let .link(_, terminator):
+                suffix += terminator.hyperlinkClose
+                closedSGR = false
+            }
+        }
+        return suffix
+    }
+
+    mutating func consume(_ text: String) {
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            switch scanANSISequence(in: text, from: cursor) {
+            case let .complete(sequenceEnd):
+                self.apply(text[cursor..<sequenceEnd])
+                cursor = sequenceEnd
+            case let .completeWithSuffix(sequenceEnd, controlEnd, _):
+                self.apply(String(text.unicodeScalars[cursor..<controlEnd])[...])
+                cursor = sequenceEnd
+            case let .recovered(sequenceEnd, _):
+                cursor = sequenceEnd
+            case let .malformed(recovery):
+                cursor = recovery
+            case .incomplete:
+                return
+            case .notControl:
+                cursor = text.index(after: cursor)
+            }
+        }
+    }
+
+    private mutating func apply(_ sequence: Substring) {
+        if Self.isSGR(sequence) {
+            self.applySGR(sequence)
+        } else {
+            self.applyHyperlink(sequence)
+        }
+    }
+
+    private mutating func applySGR(_ sequence: Substring) {
+        var active = false
+        var ignoredTerminator: ANSIOSCTerminator?
+        updateANSIState(
+            sequence,
+            hasActiveSGR: &active,
+            activeHyperlinkTerminator: &ignoredTerminator)
+        if Self.sgrIntroducesReset(sequence) || !active {
+            self.pieces.removeAll { piece in
+                if case .sgr = piece {
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        guard active else { return }
+        self.pieces.append(.sgr(String(sequence)))
+    }
+
+    private mutating func applyHyperlink(_ sequence: Substring) {
+        var ignoredActive = false
+        var terminator: ANSIOSCTerminator?
+        updateANSIState(
+            sequence,
+            hasActiveSGR: &ignoredActive,
+            activeHyperlinkTerminator: &terminator)
+        let isLink = sequence.hasPrefix("\u{001B}]8;") || sequence.hasPrefix("\u{009D}8;")
+        guard isLink else { return }
+        self.pieces.removeAll { piece in
+            if case .link = piece {
+                true
+            } else {
+                false
+            }
+        }
+        if let terminator {
+            self.pieces.append(.link(open: String(sequence), terminator: terminator))
+        }
+    }
+
+    private static func sgrPrefixLength(_ sequence: Substring) -> Int? {
+        if sequence.hasPrefix("\u{001B}[") {
+            return 2
+        }
+        if sequence.hasPrefix("\u{009B}") {
+            return 1
+        }
+        return nil
+    }
+
+    private static func isSGR(_ sequence: Substring) -> Bool {
+        self.sgrPrefixLength(sequence) != nil && sequence.hasSuffix("m")
+    }
+
+    private static func sgrIntroducesReset(_ sequence: Substring) -> Bool {
+        guard let prefixLength = self.sgrPrefixLength(sequence), sequence.hasSuffix("m") else {
+            return false
+        }
+        let parameters = sequence.dropFirst(prefixLength).dropLast()
+        if parameters.isEmpty { return true }
+        let parts = parameters.split(separator: ";", omittingEmptySubsequences: false).map(String.init)
+        var index = 0
+        while index < parts.count {
+            let parameter = parts[index]
+            if parameter.isEmpty || parameter == "0" {
+                return true
+            }
+            if parameter == "38" || parameter == "48" || parameter == "58" {
+                index += 1
+                guard index < parts.count else { return false }
+                let mode = parts[index]
+                index += 1
+                let skip = if mode == "2" {
+                    3
+                } else if mode == "5" {
+                    1
+                } else {
+                    0
+                }
+                index += min(skip, max(0, parts.count - index))
+                continue
+            }
+            index += 1
+        }
+        return false
+    }
+}
+
+private func balanceWrappedCellLines(_ lines: [String]) -> [String] {
+    guard lines.count > 1 else { return lines }
+    var carried = CarriedANSISpan()
+    var balanced: [String] = []
+    balanced.reserveCapacity(lines.count)
+    for line in lines {
+        let reopened = carried.reopenPrefix + line
+        var next = CarriedANSISpan()
+        next.consume(reopened)
+        balanced.append(reopened + next.closeSuffix)
+        carried = next
+    }
+    return balanced
 }
 
 private func padCell(_ text: String, width: Int, align: Table.ColumnAlignment?, padding: Int) -> String {
