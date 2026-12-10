@@ -368,6 +368,29 @@ struct RenderingTests {
     }
 
     @Test
+    func `wrapped table cells keep raw color on the continuation`() throws {
+        let md = """
+        | A | B |
+        | --- | --- |
+        | **\u{001B}[31mhello bold words that wrap across the column** | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(wrap: true, width: 80, color: true, tableTruncate: false))
+        let continued = try #require(out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .first { stripANSI($0).contains("column") })
+        let red = try #require(continued.range(of: "\u{001B}[31m"))
+        let column = try #require(continued.range(of: "column"))
+        #expect(red.lowerBound < column.lowerBound)
+        let shared = try #require(out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .first { line in
+                let plain = stripANSI(line)
+                return plain.contains("hello") && plain.contains("next")
+            })
+        #expect(resetsBoldBefore("next", in: shared))
+    }
+
+    @Test
     func `wrapped table cells reopen bold under a cell style`() throws {
         var theme = Themes.default
         theme.tableCell = StyleIntent(dim: true)

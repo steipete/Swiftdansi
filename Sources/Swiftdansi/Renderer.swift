@@ -377,7 +377,7 @@ private func renderTable(_ table: Table, ctx: RenderContext) -> [String] {
                 cell
             }
             let wrapped = wrapText(truncated, width: ctx.options.wrap ? target : Int.max / 2, wrap: ctx.options.wrap)
-            let balanced = balanceWrappedCellLines(wrapped)
+            let balanced = balanceWrappedCellLines(wrapped, ansiProtection: ctx.ansiProtection)
             return balanced.map { line in
                 padCell(line, width: widths[idx], align: alignments[safe: idx] ?? .left, padding: pad)
             }
@@ -791,15 +791,15 @@ private struct CarriedANSISpan {
         return suffix
     }
 
-    mutating func consume(_ text: String) {
+    mutating func consume(_ text: String, ansiProtection: ANSISequenceProtection) {
         var cursor = text.startIndex
         while cursor < text.endIndex {
             switch scanANSISequence(in: text, from: cursor) {
             case let .complete(sequenceEnd):
-                self.apply(text[cursor..<sequenceEnd])
+                self.apply(text[cursor..<sequenceEnd], ansiProtection: ansiProtection)
                 cursor = sequenceEnd
             case let .completeWithSuffix(sequenceEnd, controlEnd, _):
-                self.apply(String(text.unicodeScalars[cursor..<controlEnd])[...])
+                self.apply(String(text.unicodeScalars[cursor..<controlEnd])[...], ansiProtection: ansiProtection)
                 cursor = sequenceEnd
             case let .recovered(sequenceEnd, _):
                 cursor = sequenceEnd
@@ -813,11 +813,12 @@ private struct CarriedANSISpan {
         }
     }
 
-    private mutating func apply(_ sequence: Substring) {
-        if Self.isSGR(sequence) {
-            self.applySGR(sequence)
+    private mutating func apply(_ sequence: Substring, ansiProtection: ANSISequenceProtection) {
+        let resolved = ansiProtection.originalSequence(for: sequence)?[...] ?? sequence
+        if Self.isSGR(resolved) {
+            self.applySGR(resolved)
         } else {
-            self.applyHyperlink(sequence)
+            self.applyHyperlink(resolved)
         }
     }
 
@@ -910,7 +911,10 @@ private struct CarriedANSISpan {
     }
 }
 
-private func balanceWrappedCellLines(_ lines: [String]) -> [String] {
+private func balanceWrappedCellLines(
+    _ lines: [String],
+    ansiProtection: ANSISequenceProtection) -> [String]
+{
     guard lines.count > 1 else { return lines }
     var carried = CarriedANSISpan()
     var balanced: [String] = []
@@ -918,7 +922,7 @@ private func balanceWrappedCellLines(_ lines: [String]) -> [String] {
     for line in lines {
         let reopened = carried.reopenPrefix + line
         var next = CarriedANSISpan()
-        next.consume(reopened)
+        next.consume(reopened, ansiProtection: ansiProtection)
         balanced.append(reopened + next.closeSuffix)
         carried = next
     }
