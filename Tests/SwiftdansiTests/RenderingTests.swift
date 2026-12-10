@@ -225,6 +225,26 @@ struct RenderingTests {
         #expect(markedLines.allSatisfy { visibleWidth($0) <= 20 })
         #expect(marked.contains("-->"))
 
+        let code = """
+        - example
+
+          ```
+          alpha bravo charlie delta echo
+          ```
+        """
+        let codeOut = strip(code, options: RenderOptions(wrap: true, width: 20, color: false, codeWrap: false))
+        #expect(codeOut.contains("alpha bravo charlie delta echo"))
+
+        let diff = """
+        - change
+
+          ```diff
+          + alpha bravo charlie delta echo
+          ```
+        """
+        let diffOut = strip(diff, options: RenderOptions(wrap: true, width: 20, color: false))
+        #expect(diffOut.contains("+ alpha bravo charlie delta echo"))
+
         let nested = """
         1. outer
            1. \(sentence)

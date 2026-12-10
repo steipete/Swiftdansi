@@ -235,34 +235,59 @@ private func renderListItem(
     let markerWidth = visibleWidth(taskBox ?? marker) + 1
     var childContext = ctx
     childContext.contentPrefixWidth = ctx.options.listIndent * indentLevel + markerWidth
-    let content = renderBlocks(
-        Array(item.blockChildren),
-        ctx: childContext,
-        indentLevel: indentLevel + 1,
-        isTightList: tight)
-        .joined().trimmingCharacters(in: .whitespacesAndNewlines).split(
-            separator: "\n",
-            omittingEmptySubsequences: false).map(String.init)
-    // drop leading blank lines
-    var lines = content
-    while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
-        lines.removeFirst()
-    }
     var rendered: [String] = []
-    for (i, line) in lines.enumerated() {
-        let clean = line.replacing(/^[ \t]+/, with: "")
-        let prefix = if i == 0 {
+    var lineIndex = 0
+    var emittedContent = false
+
+    func prefix(at index: Int) -> String {
+        if index == 0 {
             if let box = taskBox {
-                String(repeating: " ", count: ctx.options.listIndent * indentLevel) + ctx.styler.apply(
+                return String(repeating: " ", count: ctx.options.listIndent * indentLevel) + ctx.styler.apply(
                     box,
                     style: ctx.options.theme.listMarker) + " "
-            } else {
-                String(repeating: " ", count: ctx.options.listIndent * indentLevel) + markerStyled + " "
             }
-        } else {
-            String(repeating: " ", count: ctx.options.listIndent * indentLevel + markerWidth)
+            return String(repeating: " ", count: ctx.options.listIndent * indentLevel) + markerStyled + " "
         }
-        rendered.append(contentsOf: wrapListLine(prefix: prefix, text: clean, ctx: ctx))
+        return String(repeating: " ", count: ctx.options.listIndent * indentLevel + markerWidth)
+    }
+
+    func appendLine(_ text: String, preserveWrapping: Bool) {
+        let clean = text.replacing(/^[ \t]+/, with: "")
+        if preserveWrapping {
+            rendered.append(prefix(at: lineIndex) + clean)
+            lineIndex += 1
+            return
+        }
+        let wrapped = wrapListLine(prefix: prefix(at: lineIndex), text: clean, ctx: ctx)
+        rendered.append(contentsOf: wrapped)
+        lineIndex += max(wrapped.count, 1)
+    }
+
+    for child in item.blockChildren {
+        if let code = child as? CodeBlock {
+            let codeLines = renderCodeBlock(code, ctx: childContext).map { line in
+                line.hasSuffix("\n") ? String(line.dropLast()) : line
+            }
+            for line in codeLines {
+                if !emittedContent, line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+                appendLine(line, preserveWrapping: true)
+                emittedContent = true
+            }
+            continue
+        }
+        let blockLines = renderBlocks(
+            [child],
+            ctx: childContext,
+            indentLevel: indentLevel + 1,
+            isTightList: tight)
+            .joined()
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        for line in blockLines {
+            if !emittedContent, line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            appendLine(line, preserveWrapping: false)
+            emittedContent = true
+        }
     }
     if !tight { rendered.append("") }
     return rendered.map { $0 + "\n" }
