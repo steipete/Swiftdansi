@@ -781,6 +781,29 @@ struct RenderingTests {
         #expect(boxCount == 1)
         #expect(out.contains("first"))
         #expect(out.contains("second"))
+
+        let nested = "- outer\n  - ```\n    first\n    ```\n  - ```\n    second\n    ```"
+        let nestedOut = render(nested, options: RenderOptions(wrap: false, color: false))
+        #expect(nestedOut.count(where: { $0 == "┌" }) == 1)
+        #expect(nestedOut.contains("first"))
+        #expect(nestedOut.contains("second"))
+        #expect(!nestedOut.contains("- first"))
+        #expect(!nestedOut.contains("- second"))
+    }
+
+    @Test
+    func `code block keeps a blank line before later list prose`() {
+        let md = """
+        - example
+
+          ```
+          echo hello
+          ```
+
+          explanation
+        """
+        let out = strip(md, options: RenderOptions(wrap: false, color: false, codeBox: false))
+        #expect(out == "- example\n  echo hello\n\n  explanation\n\n")
     }
 
     @Test

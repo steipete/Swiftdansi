@@ -197,7 +197,7 @@ private func physicalLines(_ chunks: [String]) -> [String] {
         .joined()
         .split(separator: "\n", omittingEmptySubsequences: false)
         .map(String.init)
-    while lines.last?.isEmpty == true {
+    if lines.last?.isEmpty == true {
         lines.removeLast()
     }
     return lines
@@ -210,11 +210,30 @@ private func renderCodeDispatch(_ code: CodeBlock, ctx: RenderContext) -> [Strin
     return renderCodeBlock(code, ctx: ctx)
 }
 
-private func renderList(_ list: ListItemContainer, ordered: Bool, ctx: RenderContext, indentLevel: Int) -> [String] {
+private enum ListComposition {
+    case code([String])
+    case lines([ComposedLine])
+}
+
+private func composeListDispatch(
+    _ list: ListItemContainer,
+    ordered: Bool,
+    ctx: RenderContext,
+    indentLevel: Int) -> ListComposition
+{
     if let flattened = flattenCodeList(list) {
-        return renderCodeBlock(flattened, ctx: ctx)
+        return .code(renderCodeBlock(flattened, ctx: ctx))
     }
-    return composeList(list, ordered: ordered, ctx: ctx, indentLevel: indentLevel).map { $0.text + "\n" }
+    return .lines(composeList(list, ordered: ordered, ctx: ctx, indentLevel: indentLevel))
+}
+
+private func renderList(_ list: ListItemContainer, ordered: Bool, ctx: RenderContext, indentLevel: Int) -> [String] {
+    switch composeListDispatch(list, ordered: ordered, ctx: ctx, indentLevel: indentLevel) {
+    case let .code(chunks):
+        chunks
+    case let .lines(lines):
+        lines.map { $0.text + "\n" }
+    }
 }
 
 private func composeList(
@@ -247,10 +266,10 @@ private func composedChildLines(
     tight: Bool) -> [ComposedLine]
 {
     if let list = child as? UnorderedList {
-        return composeList(list, ordered: false, ctx: ctx, indentLevel: indentLevel)
+        return composedListLines(list, ordered: false, ctx: ctx, indentLevel: indentLevel)
     }
     if let list = child as? OrderedList {
-        return composeList(list, ordered: true, ctx: ctx, indentLevel: indentLevel)
+        return composedListLines(list, ordered: true, ctx: ctx, indentLevel: indentLevel)
     }
     if let code = child as? CodeBlock {
         return physicalLines(renderCodeDispatch(code, ctx: ctx)).map { line in
@@ -264,6 +283,22 @@ private func composedChildLines(
         indentLevel: indentLevel,
         isTightList: tight)).map { line in
         ComposedLine(text: line, preserveWrapping: preserveWrapping)
+    }
+}
+
+private func composedListLines(
+    _ list: ListItemContainer,
+    ordered: Bool,
+    ctx: RenderContext,
+    indentLevel: Int) -> [ComposedLine]
+{
+    switch composeListDispatch(list, ordered: ordered, ctx: ctx, indentLevel: indentLevel) {
+    case let .code(chunks):
+        physicalLines(chunks).map { line in
+            ComposedLine(text: line, preserveWrapping: true)
+        }
+    case let .lines(lines):
+        lines
     }
 }
 
@@ -339,6 +374,9 @@ private func renderListItem(
             appendLine(line.text, preserveWrapping: line.preserveWrapping)
             emittedContent = true
         }
+    }
+    while rendered.last?.text.isEmpty == true {
+        rendered.removeLast()
     }
     if !tight {
         rendered.append(ComposedLine(text: "", preserveWrapping: true))
