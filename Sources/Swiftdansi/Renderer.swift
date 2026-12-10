@@ -42,6 +42,7 @@ private struct RenderContext {
     let options: ResolvedOptions
     let styler: Styler
     let ansiProtection: ANSISequenceProtection
+    var contentPrefixWidth: Int?
 }
 
 // MARK: - Block Rendering
@@ -87,7 +88,8 @@ private func normalizeBlocks(_ blocks: [BlockMarkup]) -> [BlockMarkup] {
 
 private func renderParagraph(_ para: Paragraph, ctx: RenderContext, indentLevel: Int) -> [String] {
     let text = normalizeParagraphInlineText(renderInline(children: Array(para.inlineChildren), ctx: ctx))
-    let prefix = String(repeating: " ", count: ctx.options.listIndent * indentLevel)
+    let prefixCount = ctx.contentPrefixWidth ?? ctx.options.listIndent * indentLevel
+    let prefix = String(repeating: " ", count: max(0, prefixCount))
     let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     let defRegex = /^\[[^\]]+]:\s+\S/
     var normalized: [String] = []
@@ -175,7 +177,13 @@ private func renderHr(ctx: RenderContext) -> [String] {
 }
 
 private func renderBlockQuote(_ quote: BlockQuote, ctx: RenderContext, indentLevel: Int) -> [String] {
-    let inner = renderBlocks(Array(quote.blockChildren), ctx: ctx, indentLevel: indentLevel, isTightList: false)
+    var quoteContext = ctx
+    quoteContext.contentPrefixWidth = nil
+    let inner = renderBlocks(
+        Array(quote.blockChildren),
+        ctx: quoteContext,
+        indentLevel: indentLevel,
+        isTightList: false)
         .joined().trimmingCharacters(in: .whitespacesAndNewlines)
     let prefixRaw = ctx.options.quotePrefix
     let prefix = ctx.styler.apply(prefixRaw, style: ctx.options.theme.quote)
@@ -225,7 +233,13 @@ private func renderListItem(
     }()
 
     let markerWidth = visibleWidth(taskBox ?? marker) + 1
-    let content = renderBlocks(Array(item.blockChildren), ctx: ctx, indentLevel: indentLevel + 1, isTightList: tight)
+    var childContext = ctx
+    childContext.contentPrefixWidth = ctx.options.listIndent * indentLevel + markerWidth
+    let content = renderBlocks(
+        Array(item.blockChildren),
+        ctx: childContext,
+        indentLevel: indentLevel + 1,
+        isTightList: tight)
         .joined().trimmingCharacters(in: .whitespacesAndNewlines).split(
             separator: "\n",
             omittingEmptySubsequences: false).map(String.init)
@@ -248,10 +262,23 @@ private func renderListItem(
         } else {
             String(repeating: " ", count: ctx.options.listIndent * indentLevel + markerWidth)
         }
-        rendered.append(prefix + clean)
+        rendered.append(contentsOf: wrapListLine(prefix: prefix, text: clean, ctx: ctx))
     }
     if !tight { rendered.append("") }
     return rendered.map { $0 + "\n" }
+}
+
+private func wrapListLine(prefix: String, text: String, ctx: RenderContext) -> [String] {
+    let combined = prefix + text
+    guard ctx.options.wrap, let width = ctx.options.width, visibleWidth(combined) > width else {
+        return [combined]
+    }
+    let budget = max(1, width - visibleWidth(prefix))
+    let chunks = wrapText(text, width: budget, wrap: true)
+    let continuation = String(repeating: " ", count: visibleWidth(prefix))
+    return chunks.enumerated().map { index, chunk in
+        (index == 0 ? prefix : continuation) + chunk
+    }
 }
 
 // swiftlint:enable function_parameter_count

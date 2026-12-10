@@ -202,6 +202,41 @@ struct RenderingTests {
     }
 
     @Test
+    func `ordered and task list lines stay within the wrap width`() {
+        let sentence = "alpha bravo charlie delta echo foxtrot golf"
+        let samples = [
+            "1. \(sentence)",
+            "- [ ] \(sentence)",
+            "- [x] \(sentence)",
+            "- \(sentence)",
+        ]
+        for markdown in samples {
+            let out = strip(markdown, options: RenderOptions(wrap: true, width: 20, color: false))
+            let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            #expect(lines.contains { $0.contains("alpha") })
+            #expect(lines.contains { $0.contains("golf") })
+            #expect(lines.allSatisfy { visibleWidth($0) <= 20 })
+        }
+
+        let marked = strip(
+            "- \(sentence)",
+            options: RenderOptions(wrap: true, width: 20, color: false, listMarker: "-->"))
+        let markedLines = marked.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(markedLines.allSatisfy { visibleWidth($0) <= 20 })
+        #expect(marked.contains("-->"))
+
+        let nested = """
+        1. outer
+           1. \(sentence)
+        """
+        let nestedOut = strip(nested, options: RenderOptions(wrap: true, width: 20, color: false))
+        let nestedLines = nestedOut.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(nestedLines.allSatisfy { visibleWidth($0) <= 20 })
+        #expect(nestedOut.contains("alpha"))
+        #expect(nestedOut.contains("golf"))
+    }
+
+    @Test
     func `soft breaks collapse inside list items`() {
         let md =
             "- Section IV (signature): A concluding line stating the document was \"typed on 2025-12-18 with a\n" +
