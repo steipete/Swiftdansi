@@ -68,11 +68,7 @@ private func renderBlocks(
         } else if let list = block as? OrderedList {
             out.append(contentsOf: renderList(list, ordered: true, ctx: ctx, indentLevel: indentLevel))
         } else if let code = block as? CodeBlock {
-            if isReferenceLikeCode(code) {
-                out.append(contentsOf: renderReferenceLikeCode(code, ctx: ctx))
-            } else {
-                out.append(contentsOf: renderCodeBlock(code, ctx: ctx))
-            }
+            out.append(contentsOf: renderCodeDispatch(code, ctx: ctx))
         } else if let table = block as? Table {
             out.append(contentsOf: renderTable(table, ctx: ctx))
         }
@@ -191,14 +187,46 @@ private func renderBlockQuote(_ quote: BlockQuote, ctx: RenderContext, indentLev
     return wrapped.map { $0 + "\n" }
 }
 
+private struct ComposedLine {
+    var text: String
+    var preserveWrapping: Bool
+}
+
+private func physicalLines(_ chunks: [String]) -> [String] {
+    var lines = chunks
+        .joined()
+        .split(separator: "\n", omittingEmptySubsequences: false)
+        .map(String.init)
+    while lines.last?.isEmpty == true {
+        lines.removeLast()
+    }
+    return lines
+}
+
+private func renderCodeDispatch(_ code: CodeBlock, ctx: RenderContext) -> [String] {
+    if isReferenceLikeCode(code) {
+        return renderReferenceLikeCode(code, ctx: ctx)
+    }
+    return renderCodeBlock(code, ctx: ctx)
+}
+
 private func renderList(_ list: ListItemContainer, ordered: Bool, ctx: RenderContext, indentLevel: Int) -> [String] {
-    let items = list.listItems
-    let tight = listHasTightSpacing(list) ?? true
-    let start = (list as? OrderedList)?.startIndex ?? 1
     if let flattened = flattenCodeList(list) {
         return renderCodeBlock(flattened, ctx: ctx)
     }
-    var out: [String] = []
+    return composeList(list, ordered: ordered, ctx: ctx, indentLevel: indentLevel).map { $0.text + "\n" }
+}
+
+private func composeList(
+    _ list: ListItemContainer,
+    ordered: Bool,
+    ctx: RenderContext,
+    indentLevel: Int) -> [ComposedLine]
+{
+    let items = list.listItems
+    let tight = listHasTightSpacing(list) ?? true
+    let start = (list as? OrderedList)?.startIndex ?? 1
+    var out: [ComposedLine] = []
     for (idx, item) in items.enumerated() {
         out.append(contentsOf: renderListItem(
             item,
@@ -212,6 +240,33 @@ private func renderList(_ list: ListItemContainer, ordered: Bool, ctx: RenderCon
     return out
 }
 
+private func composedChildLines(
+    _ child: BlockMarkup,
+    ctx: RenderContext,
+    indentLevel: Int,
+    tight: Bool) -> [ComposedLine]
+{
+    if let list = child as? UnorderedList {
+        return composeList(list, ordered: false, ctx: ctx, indentLevel: indentLevel)
+    }
+    if let list = child as? OrderedList {
+        return composeList(list, ordered: true, ctx: ctx, indentLevel: indentLevel)
+    }
+    if let code = child as? CodeBlock {
+        return physicalLines(renderCodeDispatch(code, ctx: ctx)).map { line in
+            ComposedLine(text: line, preserveWrapping: true)
+        }
+    }
+    let preserveWrapping = !(child is Paragraph)
+    return physicalLines(renderBlocks(
+        [child],
+        ctx: ctx,
+        indentLevel: indentLevel,
+        isTightList: tight)).map { line in
+        ComposedLine(text: line, preserveWrapping: preserveWrapping)
+    }
+}
+
 // swiftlint:disable function_parameter_count
 private func renderListItem(
     _ item: ListItem,
@@ -220,7 +275,7 @@ private func renderListItem(
     tight: Bool,
     ordered: Bool,
     start: Int,
-    idx: Int) -> [String]
+    idx: Int) -> [ComposedLine]
 {
     let marker = ordered ? "\(start + idx)." : ctx.options.listMarker
     let markerStyled = ctx.styler.apply(marker, style: ctx.options.theme.listMarker)
@@ -235,7 +290,7 @@ private func renderListItem(
     let markerWidth = visibleWidth(taskBox ?? marker) + 1
     var childContext = ctx
     childContext.contentPrefixWidth = ctx.options.listIndent * indentLevel + markerWidth
-    var rendered: [String] = []
+    var rendered: [ComposedLine] = []
     var lineIndex = 0
     var emittedContent = false
 
@@ -254,43 +309,41 @@ private func renderListItem(
     func appendLine(_ text: String, preserveWrapping: Bool) {
         let clean = text.replacing(/^[ \t]+/, with: "")
         if preserveWrapping {
-            rendered.append(prefix(at: lineIndex) + clean)
+            rendered.append(ComposedLine(text: prefix(at: lineIndex) + clean, preserveWrapping: true))
             lineIndex += 1
             return
         }
         let wrapped = wrapListLine(prefix: prefix(at: lineIndex), text: clean, ctx: ctx)
-        rendered.append(contentsOf: wrapped)
+        for line in wrapped {
+            rendered.append(ComposedLine(text: line, preserveWrapping: false))
+        }
         lineIndex += max(wrapped.count, 1)
     }
 
     for child in item.blockChildren {
-        if let code = child as? CodeBlock {
-            let codeLines = renderCodeBlock(code, ctx: childContext).map { line in
-                line.hasSuffix("\n") ? String(line.dropLast()) : line
-            }
-            for line in codeLines {
-                if !emittedContent, line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
-                appendLine(line, preserveWrapping: true)
-                emittedContent = true
-            }
-            continue
-        }
-        let blockLines = renderBlocks(
-            [child],
+        let lines = composedChildLines(
+            child,
             ctx: childContext,
             indentLevel: indentLevel + 1,
-            isTightList: tight)
-            .joined()
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
-        for line in blockLines {
-            if !emittedContent, line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
-            appendLine(line, preserveWrapping: false)
+            tight: tight)
+        for line in lines {
+            if !emittedContent, line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                continue
+            }
+            if line.text.isEmpty {
+                rendered.append(ComposedLine(text: "", preserveWrapping: true))
+                lineIndex += 1
+                emittedContent = true
+                continue
+            }
+            appendLine(line.text, preserveWrapping: line.preserveWrapping)
             emittedContent = true
         }
     }
-    if !tight { rendered.append("") }
-    return rendered.map { $0 + "\n" }
+    if !tight {
+        rendered.append(ComposedLine(text: "", preserveWrapping: true))
+    }
+    return rendered
 }
 
 private func wrapListLine(prefix: String, text: String, ctx: RenderContext) -> [String] {

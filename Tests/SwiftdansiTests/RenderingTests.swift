@@ -254,6 +254,68 @@ struct RenderingTests {
         #expect(nestedLines.allSatisfy { visibleWidth($0) <= 20 })
         #expect(nestedOut.contains("alpha"))
         #expect(nestedOut.contains("golf"))
+
+        let tight = strip("- one\n- two", options: RenderOptions(wrap: false, color: false))
+        #expect(tight == "- one\n- two\n")
+
+        let plainCode = """
+        - example
+
+          ```
+          first
+          second
+          ```
+        """
+        let plain = strip(plainCode, options: RenderOptions(wrap: true, width: 40, color: false, codeBox: false))
+        let plainLines = plain.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(plainLines.contains { $0.hasPrefix(" ") && $0.hasSuffix("first") })
+        #expect(plainLines.contains { $0.hasPrefix(" ") && $0.hasSuffix("second") })
+        #expect(!plainLines.contains("second"))
+
+        let boxed = strip(plainCode, options: RenderOptions(wrap: true, width: 40, color: false))
+        let boxedLines = boxed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let boxLines = boxedLines.filter { $0.contains("┌") || $0.contains("│") || $0.contains("└") }
+        #expect(!boxLines.isEmpty)
+        #expect(boxLines.allSatisfy { $0.hasPrefix(" ") })
+
+        let nestedDiff = """
+        - outer
+          - example
+
+            ```diff
+            + alpha bravo charlie delta echo
+            ```
+        """
+        let nestedDiffOut = strip(nestedDiff, options: RenderOptions(wrap: true, width: 20, color: false))
+        let nestedDiffLines = nestedDiffOut.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(nestedDiffLines.contains { $0.contains("+ alpha bravo charlie delta echo") })
+
+        let nestedPlain = """
+        - outer
+          - example
+
+            ```
+            alpha bravo charlie delta echo
+            ```
+        """
+        let nestedPlainOut = strip(
+            nestedPlain,
+            options: RenderOptions(wrap: true, width: 20, color: false, codeWrap: false))
+        let nestedPlainLines = nestedPlainOut.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(nestedPlainLines.contains { $0.contains("alpha bravo charlie delta echo") })
+
+        let reference = """
+        - notes
+
+          ```
+          [1]: https://example.com/icon
+              Icon Composer Notes
+          ```
+        """
+        let referenceOut = strip(reference, options: RenderOptions(wrap: true, width: 80, color: false))
+        #expect(!referenceOut.contains("┌"))
+        #expect(referenceOut.contains("[1]: https://example.com/icon"))
+        #expect(referenceOut.contains("Icon Composer Notes"))
     }
 
     @Test
