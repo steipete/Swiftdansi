@@ -34,8 +34,9 @@ Goal: Swift 6.2 Markdown → ANSI renderer and CLI, mirroring Markdansi behavior
 - Wrapping: word-wrap on spaces using display width; soft breaks collapse to spaces (indent trimmed) unless adjacent to definitions; preserves hard breaks; width ignored when `wrap=false`. Wrap tries to avoid orphaned trailing articles/prepositions when possible.
 - Code blocks: optional box with label, optional line-number gutter; wraps lines when `codeWrap=true` except for diff-like blocks; single-line blocks omit the box.
 - Tables: unicode/ascii/none borders, padding, alignment from GFM markers, optional truncation with ellipsis; width balancing shrinks widest columns until fit.
-- Lists: supports ordered/unordered and task checkboxes; tight rendering by default.
+- Lists: supports ordered/unordered and task checkboxes; tight rendering by default. Wrapping reserves the full visible marker width, and nested code blocks retain their own wrapping rules.
 - Blockquotes: wraps with styled prefix (`│ `).
+- Wrapped table cells and blockquotes close ANSI styles and links before borders or prefixes, then reopen them on the continuation. Hyperlink reopening is limited to 64 KiB of replay per block or cell; remaining text stays visible without a repeated link once that budget is exhausted.
 - Nested inline spans restore the surrounding style after their reset. Truncated table cells close active colors before the ellipsis, including truecolor channels set to zero.
 - Thematic breaks: 40-character em-dash line, clamped by width when wrapping.
 
