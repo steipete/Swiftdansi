@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## 0.3.3 — Unreleased
 
+### Fixed
+- Close and restore styles and hyperlinks across wrapped table cells and blockquotes without styling neighboring cells or losing continuation colors; bound hyperlink replay for oversized input. Thanks @SebTardif. #23 #26
+- Account for ordered, task, and custom list marker widths; retain tight spacing, nested code wrapping choices, code indentation and block separators; honor heading width inside quotes. Thanks @SebTardif. #27
+
+### Changed
+- Pin checksum-verified SwiftFormat 0.64.1 and SwiftLint 0.65.1 in macOS CI instead of installing moving Homebrew versions.
+
 ## 0.3.2 — 2026-11-15
 
 **Highlights:** Preserve nested styles and close truncated truecolor cells correctly, with refreshed Markdown and display-width dependencies.

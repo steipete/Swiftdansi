@@ -28,8 +28,8 @@ jobs:
       - name: Install tools
         if: matrix.name == 'macOS'
         run: |
-          brew update
-          brew install swiftlint swiftformat pnpm
+          scripts/install-validation-tools.sh "$RUNNER_TEMP/swiftdansi-tools"
+          echo "$RUNNER_TEMP/swiftdansi-tools" >> "$GITHUB_PATH"
       - name: Lint
         if: matrix.name == 'macOS'
         run: swiftlint lint --config .swiftlint.yml

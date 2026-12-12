@@ -49,9 +49,10 @@ public func wrapText(_ text: String, width: Int, wrap: Bool) -> [String] {
             let currentNoTrail = trimEndSpaces(current)
             if let tail = orphanPhraseTail(currentNoTrail), currentNoTrail.count > tail.count {
                 let base = trimEndSpaces(String(currentNoTrail.dropLast(tail.count)))
-                if !base.isEmpty {
+                let continuation = "\(tail) \(nextWord)"
+                if !base.isEmpty, visibleWidth(continuation) <= width {
                     lines.append(base)
-                    current = "\(tail) \(nextWord)"
+                    current = continuation
                     currentWidth = visibleWidth(current)
                     continue
                 }

@@ -3,6 +3,14 @@ import Testing
 @testable import Swiftdansi
 @testable import SwiftdansiCLI
 
+private func resetsBoldBefore(_ marker: String, in line: String) -> Bool {
+    guard let markerRange = line.range(of: marker),
+          let boldRange = line.range(of: "\u{001B}[1m"),
+          boldRange.lowerBound < markerRange.lowerBound
+    else { return false }
+    return line[boldRange.upperBound..<markerRange.lowerBound].contains("\u{001B}[0m")
+}
+
 private func containsScalarSequence(_ needle: String, in haystack: String) -> Bool {
     let values = haystack.unicodeScalars.map(\.value)
     let target = needle.unicodeScalars.map(\.value)
@@ -202,6 +210,123 @@ struct RenderingTests {
     }
 
     @Test
+    func `ordered and task list lines stay within the wrap width`() {
+        let sentence = "alpha bravo charlie delta echo foxtrot golf"
+        let samples = [
+            "1. \(sentence)",
+            "- [ ] \(sentence)",
+            "- [x] \(sentence)",
+            "- \(sentence)",
+        ]
+        for markdown in samples {
+            let out = strip(markdown, options: RenderOptions(wrap: true, width: 20, color: false))
+            let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            #expect(lines.contains { $0.contains("alpha") })
+            #expect(lines.contains { $0.contains("golf") })
+            #expect(lines.allSatisfy { visibleWidth($0) <= 20 })
+        }
+
+        let marked = strip(
+            "- \(sentence)",
+            options: RenderOptions(wrap: true, width: 20, color: false, listMarker: "-->"))
+        let markedLines = marked.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(markedLines.allSatisfy { visibleWidth($0) <= 20 })
+        #expect(marked.contains("-->"))
+
+        let code = """
+        - example
+
+          ```
+          alpha bravo charlie delta echo
+          ```
+        """
+        let codeOut = strip(code, options: RenderOptions(wrap: true, width: 20, color: false, codeWrap: false))
+        #expect(codeOut.contains("alpha bravo charlie delta echo"))
+
+        let diff = """
+        - change
+
+          ```diff
+          + alpha bravo charlie delta echo
+          ```
+        """
+        let diffOut = strip(diff, options: RenderOptions(wrap: true, width: 20, color: false))
+        #expect(diffOut.contains("+ alpha bravo charlie delta echo"))
+
+        let nested = """
+        1. outer
+           1. \(sentence)
+        """
+        let nestedOut = strip(nested, options: RenderOptions(wrap: true, width: 20, color: false))
+        let nestedLines = nestedOut.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(nestedLines.allSatisfy { visibleWidth($0) <= 20 })
+        #expect(nestedOut.contains("alpha"))
+        #expect(nestedOut.contains("golf"))
+
+        let tight = strip("- one\n- two", options: RenderOptions(wrap: false, color: false))
+        #expect(tight == "- one\n- two\n")
+
+        let plainCode = """
+        - example
+
+          ```
+          first
+          second
+          ```
+        """
+        let plain = strip(plainCode, options: RenderOptions(wrap: true, width: 40, color: false, codeBox: false))
+        let plainLines = plain.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(plainLines.contains { $0.hasPrefix(" ") && $0.hasSuffix("first") })
+        #expect(plainLines.contains { $0.hasPrefix(" ") && $0.hasSuffix("second") })
+        #expect(!plainLines.contains("second"))
+
+        let boxed = strip(plainCode, options: RenderOptions(wrap: true, width: 40, color: false))
+        let boxedLines = boxed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let boxLines = boxedLines.filter { $0.contains("┌") || $0.contains("│") || $0.contains("└") }
+        #expect(!boxLines.isEmpty)
+        #expect(boxLines.allSatisfy { $0.hasPrefix(" ") })
+
+        let nestedDiff = """
+        - outer
+          - example
+
+            ```diff
+            + alpha bravo charlie delta echo
+            ```
+        """
+        let nestedDiffOut = strip(nestedDiff, options: RenderOptions(wrap: true, width: 20, color: false))
+        let nestedDiffLines = nestedDiffOut.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(nestedDiffLines.contains { $0.contains("+ alpha bravo charlie delta echo") })
+
+        let nestedPlain = """
+        - outer
+          - example
+
+            ```
+            alpha bravo charlie delta echo
+            ```
+        """
+        let nestedPlainOut = strip(
+            nestedPlain,
+            options: RenderOptions(wrap: true, width: 20, color: false, codeWrap: false))
+        let nestedPlainLines = nestedPlainOut.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(nestedPlainLines.contains { $0.contains("alpha bravo charlie delta echo") })
+
+        let reference = """
+        - notes
+
+          ```
+          [1]: https://example.com/icon
+              Icon Composer Notes
+          ```
+        """
+        let referenceOut = strip(reference, options: RenderOptions(wrap: true, width: 80, color: false))
+        #expect(!referenceOut.contains("┌"))
+        #expect(referenceOut.contains("[1]: https://example.com/icon"))
+        #expect(referenceOut.contains("Icon Composer Notes"))
+    }
+
+    @Test
     func `soft breaks collapse inside list items`() {
         let md =
             "- Section IV (signature): A concluding line stating the document was \"typed on 2025-12-18 with a\n" +
@@ -209,6 +334,17 @@ struct RenderingTests {
         let out = strip(md, options: RenderOptions(wrap: true, width: 200))
         #expect(out.contains("with a stubborn cursor."))
         #expect(!out.contains("\n\n"))
+    }
+
+    @Test
+    func `wrapped blockquote keeps bold on the next line`() {
+        let out = render(
+            "> Hello **bold words**",
+            options: RenderOptions(wrap: true, width: 17, color: true))
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let second = lines.first(where: { stripANSI($0).contains("words") }) ?? ""
+        #expect(second.contains("\u{001B}[1mwords"))
+        #expect(stripANSI(second).contains("words"))
     }
 
     @Test
@@ -331,6 +467,116 @@ struct RenderingTests {
         let out = strip(md, options: RenderOptions(wrap: true, width: 10, tableTruncate: false))
         #expect(out.contains("Supercalifragilistic"))
         #expect(!out.contains("…"))
+    }
+
+    @Test
+    func `wrapped table cells close sgr before the next cell`() throws {
+        let md = """
+        | A | B |
+        | --- | --- |
+        | **hello bold words that wrap across the column** | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(wrap: true, width: 80, color: true, tableTruncate: false))
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let shared = try #require(lines.first { line in
+            let plain = stripANSI(line)
+            return plain.contains("hello") && plain.contains("next")
+        })
+        #expect(!stripANSI(shared).contains("column"))
+        #expect(resetsBoldBefore("next", in: shared))
+
+        let continued = try #require(lines.first { stripANSI($0).contains("column") })
+        let bold = try #require(continued.range(of: "\u{001B}[1m"))
+        let column = try #require(continued.range(of: "column"))
+        #expect(bold.lowerBound < column.lowerBound)
+        let afterColumn = continued[column.upperBound...]
+        #expect(afterColumn.contains("\u{001B}[0m"))
+    }
+
+    @Test
+    func `wrapped table cells keep raw color on the continuation`() throws {
+        let md = """
+        | A | B |
+        | --- | --- |
+        | **\u{001B}[31mhello bold words that wrap across the column** | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(wrap: true, width: 80, color: true, tableTruncate: false))
+        let continued = try #require(out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .first { stripANSI($0).contains("column") })
+        let red = try #require(continued.range(of: "\u{001B}[31m"))
+        let column = try #require(continued.range(of: "column"))
+        #expect(red.lowerBound < column.lowerBound)
+        let shared = try #require(out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .first { line in
+                let plain = stripANSI(line)
+                return plain.contains("hello") && plain.contains("next")
+            })
+        #expect(resetsBoldBefore("next", in: shared))
+    }
+
+    @Test
+    func `wrapped table cells reopen bold under a cell style`() throws {
+        var theme = Themes.default
+        theme.tableCell = StyleIntent(dim: true)
+        let md = """
+        | A | B |
+        | --- | --- |
+        | **hello bold words that wrap across the column** | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(
+                wrap: true,
+                width: 80,
+                color: true,
+                customTheme: theme,
+                tableTruncate: false))
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let continued = try #require(lines.first { stripANSI($0).contains("column") })
+        let bold = try #require(continued.range(of: "\u{001B}[1m"))
+        let column = try #require(continued.range(of: "column"))
+        #expect(bold.lowerBound < column.lowerBound)
+    }
+
+    @Test
+    func `wrapped table cells close osc8 before the next cell`() throws {
+        let url = "https://example.com/docs"
+        let md = """
+        | A | B |
+        | --- | --- |
+        | [hello bold words that wrap across the column](\(url)) | next |
+        """
+        let out = render(
+            md,
+            options: RenderOptions(
+                wrap: true,
+                width: 80,
+                hyperlinks: true,
+                color: true,
+                tableTruncate: false))
+        let open = "\u{001B}]8;;\(url)\u{0007}"
+        let close = "\u{001B}]8;;\u{0007}"
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let shared = try #require(lines.first { line in
+            let plain = stripANSI(line)
+            return plain.contains("hello") && plain.contains("next")
+        })
+        #expect(!stripANSI(shared).contains("column"))
+        let next = try #require(shared.range(of: "next"))
+        let opened = try #require(shared.range(of: open))
+        let closed = try #require(shared.range(of: close))
+        #expect(opened.lowerBound < closed.lowerBound)
+        #expect(closed.upperBound <= next.lowerBound)
+
+        let continued = try #require(lines.first { stripANSI($0).contains("column") })
+        let continuedOpen = try #require(continued.range(of: open))
+        let column = try #require(continued.range(of: "column"))
+        #expect(continuedOpen.lowerBound < column.lowerBound)
+        #expect(continued[column.upperBound...].contains(close))
     }
 
     @Test
@@ -664,6 +910,29 @@ struct RenderingTests {
         #expect(boxCount == 1)
         #expect(out.contains("first"))
         #expect(out.contains("second"))
+
+        let nested = "- outer\n  - ```\n    first\n    ```\n  - ```\n    second\n    ```"
+        let nestedOut = render(nested, options: RenderOptions(wrap: false, color: false))
+        #expect(nestedOut.count(where: { $0 == "┌" }) == 1)
+        #expect(nestedOut.contains("first"))
+        #expect(nestedOut.contains("second"))
+        #expect(!nestedOut.contains("- first"))
+        #expect(!nestedOut.contains("- second"))
+    }
+
+    @Test
+    func `code block keeps a blank line before later list prose`() {
+        let md = """
+        - example
+
+          ```
+          echo hello
+          ```
+
+          explanation
+        """
+        let out = strip(md, options: RenderOptions(wrap: false, color: false, codeBox: false))
+        #expect(out == "- example\n  echo hello\n\n  explanation\n\n")
     }
 
     @Test
