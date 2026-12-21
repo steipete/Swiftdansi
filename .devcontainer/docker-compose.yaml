@@ -1,6 +1,6 @@
 services:
   devcontainer:
-    image: "swift:6.3.3-noble@sha256:56ef1be2c1ca36f4c52440357dc1fcdfdb5e113587134fcadeef57c225c71b54"
+    image: "swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64"
     working_dir: ${WORKSPACE_DIR}
     env_file:
       - .env

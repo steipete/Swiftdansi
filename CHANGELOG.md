@@ -5,11 +5,14 @@ All notable changes to this project will be documented in this file.
 ## 0.3.3 — Unreleased
 
 ### Fixed
+- Render image alt text and DocC symbol names instead of printing the Markdown syntax tree.
+- Keep ANSI sequences intact when wrapping code and avoid an empty line before a wide character.
+- Prevent crashes from negative widths, table padding and list indentation.
 - Close and restore styles and hyperlinks across wrapped table cells and blockquotes without styling neighboring cells or losing continuation colors; bound hyperlink replay for oversized input. Thanks @SebTardif. #23 #26
 - Account for ordered, task, and custom list marker widths; retain tight spacing, nested code wrapping choices, code indentation and block separators; honor heading width inside quotes. Thanks @SebTardif. #27
 
 ### Changed
-- Pin checksum-verified SwiftFormat 0.64.1 and SwiftLint 0.65.1 in macOS CI instead of installing moving Homebrew versions.
+- Pin checksum-verified SwiftFormat 0.64.8 and SwiftLint 0.65.1 in macOS CI instead of installing moving Homebrew versions.
 
 ## 0.3.2 — 2026-11-15
 

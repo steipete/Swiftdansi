@@ -18,22 +18,17 @@ public func createRenderer(options: RenderOptions = RenderOptions()) -> (String)
 public func strip(_ markdown: String, options: RenderOptions = RenderOptions()) -> String {
     var opts = options
     opts.color = false
-    opts.hyperlinks = false
-    if opts.wrap == nil { opts.wrap = true }
-    let resolved = resolve(opts)
-    return renderResolved(markdown: markdown, options: resolved)
+    return render(markdown, options: opts)
 }
 
 private func renderResolved(markdown: String, options: ResolvedOptions) -> String {
     let styler = Styler(enableColor: options.color)
     let protection = protectingANSISequences(markdown)
-    let doc = parseDocument(dedent(protection.text))
+    let doc = Document(parsing: dedent(protection.text), options: [.parseBlockDirectives, .parseSymbolLinks])
     let normalized = normalizeBlocks(Array(doc.blockChildren))
     let body = renderBlocks(
         normalized,
-        ctx: RenderContext(options: options, styler: styler, ansiProtection: protection),
-        indentLevel: 0,
-        isTightList: false).joined()
+        ctx: RenderContext(options: options, styler: styler, ansiProtection: protection)).joined()
     let restoredBody = protection.restoringSequences(in: body)
     return options.color ? preservingCompleteANSISequences(restoredBody) : stripANSI(restoredBody)
 }
@@ -46,28 +41,21 @@ private struct RenderContext {
 
 // MARK: - Block Rendering
 
-private func renderBlocks(
-    _ blocks: [BlockMarkup],
-    ctx: RenderContext,
-    indentLevel: Int,
-    isTightList: Bool) -> [String]
-{
+private func renderBlocks(_ blocks: [BlockMarkup], ctx: RenderContext) -> [String] {
     var out: [String] = []
     for block in blocks {
         if let para = block as? Paragraph {
-            out.append(contentsOf: renderParagraph(para, ctx: ctx, indentLevel: indentLevel))
+            out.append(contentsOf: renderParagraph(para, ctx: ctx))
         } else if let heading = block as? Heading {
             out.append(contentsOf: renderHeading(heading, ctx: ctx))
         } else if block is ThematicBreak {
             out.append(contentsOf: renderHr(ctx: ctx))
         } else if let quote = block as? BlockQuote {
-            out.append(contentsOf: renderBlockQuote(quote, ctx: ctx, indentLevel: indentLevel))
-        } else if let list = block as? UnorderedList {
-            out.append(contentsOf: renderList(list, ordered: false, ctx: ctx, indentLevel: indentLevel))
-        } else if let list = block as? OrderedList {
-            out.append(contentsOf: renderList(list, ordered: true, ctx: ctx, indentLevel: indentLevel))
+            out.append(contentsOf: renderBlockQuote(quote, ctx: ctx))
+        } else if let list = block as? ListItemContainer {
+            out.append(contentsOf: renderList(list, ctx: ctx))
         } else if let code = block as? CodeBlock {
-            out.append(contentsOf: renderCodeDispatch(code, ctx: ctx))
+            out.append(contentsOf: renderReference(code) ?? renderCodeBlock(code, ctx: ctx))
         } else if let table = block as? Table {
             out.append(contentsOf: renderTable(table, ctx: ctx))
         }
@@ -81,9 +69,8 @@ private func normalizeBlocks(_ blocks: [BlockMarkup]) -> [BlockMarkup] {
     return mergeAdjacentCodeBlocks(labelled)
 }
 
-private func renderParagraph(_ para: Paragraph, ctx: RenderContext, indentLevel: Int) -> [String] {
-    let text = normalizeParagraphInlineText(renderInline(children: Array(para.inlineChildren), ctx: ctx))
-    let prefix = String(repeating: " ", count: ctx.options.listIndent * indentLevel)
+private func renderParagraph(_ para: Paragraph, ctx: RenderContext) -> [String] {
+    let text = normalizeParagraphInlineText(renderInline(para, ctx: ctx))
     let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     let defRegex = /^\[[^\]]+]:\s+\S/
     var normalized: [String] = []
@@ -107,10 +94,10 @@ private func renderParagraph(_ para: Paragraph, ctx: RenderContext, indentLevel:
     }
 
     var wrapped = normalized.flatMap { line -> [String] in
-        wrapWithPrefix(line, width: ctx.options.width ?? 80, wrap: ctx.options.wrap, prefix: prefix)
+        wrapText(line, width: max(1, ctx.options.width ?? 80), wrap: ctx.options.wrap)
     }
     if let first = normalized.first(where: { !$0.isEmpty }), first.firstMatch(of: defRegex) != nil {
-        wrapped.insert(prefix + "", at: 0) // ensure a blank line before footer definitions
+        wrapped.insert("", at: 0)
     }
     return wrapped.map { $0 + "\n" }
 }
@@ -159,7 +146,7 @@ private func trimLeadingWhitespace(_ text: String) -> String {
 }
 
 private func renderHeading(_ heading: Heading, ctx: RenderContext) -> [String] {
-    let text = renderInline(children: Array(heading.inlineChildren), ctx: ctx)
+    let text = renderInline(heading, ctx: ctx)
     let styled = ctx.styler.apply(text, style: ctx.options.theme.heading ?? .init(bold: true))
     let lines = wrapText(styled, width: ctx.options.width ?? 80, wrap: ctx.options.wrap)
     return ["\n"] + balanceWrappedLines(lines, ansiProtection: ctx.ansiProtection).map { $0 + "\n" }
@@ -171,11 +158,11 @@ private func renderHr(ctx: RenderContext) -> [String] {
     return [ctx.styler.apply(line, style: ctx.options.theme.hr) + "\n"]
 }
 
-private func renderBlockQuote(_ quote: BlockQuote, ctx: RenderContext, indentLevel: Int) -> [String] {
+private func renderBlockQuote(_ quote: BlockQuote, ctx: RenderContext) -> [String] {
     let prefix = ctx.styler.apply(ctx.options.quotePrefix, style: ctx.options.theme.quote)
-    let childContext = listContentContext(ctx, reserving: visibleWidth(prefix))
+    let childContext = contentContext(ctx, reserving: visibleWidth(prefix))
     let inner = renderBlocks(
-        Array(quote.blockChildren), ctx: childContext, indentLevel: indentLevel, isTightList: false)
+        Array(quote.blockChildren), ctx: childContext)
         .joined().trimmingCharacters(in: .newlines)
     let lines = inner.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     return balanceWrappedLines(lines, ansiProtection: ctx.ansiProtection).map { prefix + $0 + "\n" }
@@ -187,71 +174,43 @@ private func physicalLines(_ chunks: [String]) -> [String] {
     return lines
 }
 
-private func renderCodeDispatch(_ code: CodeBlock, ctx: RenderContext) -> [String] {
-    if isReferenceLikeCode(code) { return renderReferenceLikeCode(code, ctx: ctx) }
-    return renderCodeBlock(code, ctx: ctx)
-}
-
-private func listContentContext(_ ctx: RenderContext, reserving width: Int) -> RenderContext {
+private func contentContext(_ ctx: RenderContext, reserving width: Int) -> RenderContext {
     var options = ctx.options
     if let available = options.width { options.width = max(1, available - width) }
     return RenderContext(options: options, styler: ctx.styler, ansiProtection: ctx.ansiProtection)
 }
 
-private func renderList(_ list: ListItemContainer, ordered: Bool, ctx: RenderContext, indentLevel: Int) -> [String] {
+private func renderList(_ list: ListItemContainer, ctx: RenderContext) -> [String] {
     if let flattened = flattenCodeList(list) { return renderCodeBlock(flattened, ctx: ctx) }
-    let tight = listHasTightSpacing(list) ?? true
-    let start = Int((list as? OrderedList)?.startIndex ?? 1)
+    let tight = listHasTightSpacing(list)
+    let start = (list as? OrderedList)?.startIndex
     return list.listItems.enumerated().flatMap { index, item in
-        renderListItem(
-            item,
-            ctx: ctx,
-            indentLevel: indentLevel,
-            tight: tight,
-            marker: ordered ? "\(start + index)." : ctx.options.listMarker)
+        let marker = start.map { "\(Int($0) + index)." } ?? ctx.options.listMarker
+        return renderListItem(item, ctx: ctx, tight: tight, marker: marker)
     }
 }
 
-private func listChildLines(
-    _ child: BlockMarkup,
-    ctx: RenderContext,
-    tight: Bool,
-    nestedIndent: Int) -> [String]
-{
-    let nestedContext = listContentContext(ctx, reserving: nestedIndent)
-    let chunks: [String]
-    if let list = child as? UnorderedList {
-        chunks = renderList(list, ordered: false, ctx: nestedContext, indentLevel: 0)
-    } else if let list = child as? OrderedList {
-        chunks = renderList(list, ordered: true, ctx: nestedContext, indentLevel: 0)
-    } else {
-        return physicalLines(renderBlocks([child], ctx: ctx, indentLevel: 0, isTightList: tight))
-    }
-    let prefix = String(repeating: " ", count: nestedIndent)
-    return physicalLines(chunks).map { $0.isEmpty ? "" : prefix + $0 }
-}
-
-private func renderListItem(
-    _ item: ListItem,
-    ctx: RenderContext,
-    indentLevel: Int,
-    tight: Bool,
-    marker: String) -> [String]
-{
+private func renderListItem(_ item: ListItem, ctx: RenderContext, tight: Bool, marker: String) -> [String] {
     let markerText: String = switch item.checkbox {
     case .checked: "[x]"
     case .unchecked: "[ ]"
     case nil: marker
     }
     let markerWidth = visibleWidth(markerText) + 1
-    let indent = String(repeating: " ", count: ctx.options.listIndent * indentLevel)
-    let firstPrefix = indent + ctx.styler.apply(markerText, style: ctx.options.theme.listMarker) + " "
-    let continuation = indent + String(repeating: " ", count: markerWidth)
-    let childContext = listContentContext(ctx, reserving: visibleWidth(continuation))
+    let firstPrefix = ctx.styler.apply(markerText, style: ctx.options.theme.listMarker) + " "
+    let continuation = String(repeating: " ", count: markerWidth)
+    let childContext = contentContext(ctx, reserving: markerWidth)
     let nestedIndent = max(0, ctx.options.listIndent - markerWidth)
     var lines: [String] = []
     for child in item.blockChildren {
-        lines.append(contentsOf: listChildLines(child, ctx: childContext, tight: tight, nestedIndent: nestedIndent))
+        if let nested = child as? ListItemContainer, nestedIndent > 0 {
+            let nestedContext = contentContext(childContext, reserving: nestedIndent)
+            let prefix = String(repeating: " ", count: nestedIndent)
+            let nestedLines = physicalLines(renderList(nested, ctx: nestedContext))
+            lines.append(contentsOf: nestedLines.map { $0.isEmpty ? "" : prefix + $0 })
+        } else {
+            lines.append(contentsOf: physicalLines(renderBlocks([child], ctx: childContext)))
+        }
     }
     while lines.first?.isEmpty == true {
         lines.removeFirst()
@@ -340,7 +299,7 @@ private func renderTable(_ table: Table, ctx: RenderContext) -> [String] {
     let rowBlocks = Array(table.body.rows)
     let alignments = table.columnAlignments
     let cells: [[String]] = ([headCells] + rowBlocks.map { Array($0.cells) }).map { row in
-        row.map { cell in renderInline(children: Array(cell.inlineChildren), ctx: ctx) }
+        row.map { cell in renderInline(cell, ctx: ctx) }
     }
     let colCount = cells.map(\.count).max() ?? 0
     var widths = Array(repeating: 1, count: colCount)
@@ -378,7 +337,7 @@ private func renderTable(_ table: Table, ctx: RenderContext) -> [String] {
     func renderRow(_ row: [String], header: Bool) -> [[String]] {
         let colLines: [[String]] = row.enumerated().map { idx, cell in
             let target = max(minContent, widths[idx] - pad * 2)
-            let truncated: String = if ctx.options.tableTruncate, visibleWidth(cell) > target {
+            let truncated: String = if ctx.options.tableTruncate {
                 truncateCell(
                     cell,
                     width: target,
@@ -387,7 +346,7 @@ private func renderTable(_ table: Table, ctx: RenderContext) -> [String] {
             } else {
                 cell
             }
-            let wrapped = wrapText(truncated, width: ctx.options.wrap ? target : Int.max / 2, wrap: ctx.options.wrap)
+            let wrapped = wrapText(truncated, width: target, wrap: ctx.options.wrap)
             let balanced = balanceWrappedLines(wrapped, ansiProtection: ctx.ansiProtection)
             return balanced.map { line in
                 padCell(line, width: widths[idx], align: alignments[safe: idx] ?? .left, padding: pad)
@@ -438,22 +397,24 @@ private func renderTable(_ table: Table, ctx: RenderContext) -> [String] {
 
 // MARK: - Inline
 
-private func renderInline(children: [Markup], ctx: RenderContext) -> String {
+private func renderInline(_ container: InlineContainer, ctx: RenderContext, inImage: Bool = false) -> String {
     var out = ""
-    for child in children {
+    for child in container.inlineChildren {
         if let text = child as? Text {
             out += text.string
+        } else if inImage, let nested = child as? InlineContainer {
+            out += renderInline(nested, ctx: ctx, inImage: true)
         } else if let emphasis = child as? Emphasis {
             out += ctx.styler.apply(
-                renderInline(children: Array(emphasis.inlineChildren), ctx: ctx),
+                renderInline(emphasis, ctx: ctx),
                 style: ctx.options.theme.emph)
         } else if let strong = child as? Strong {
             out += ctx.styler.apply(
-                renderInline(children: Array(strong.inlineChildren), ctx: ctx),
+                renderInline(strong, ctx: ctx),
                 style: ctx.options.theme.strong)
         } else if let del = child as? Strikethrough {
             out += ctx.styler.apply(
-                renderInline(children: Array(del.inlineChildren), ctx: ctx),
+                renderInline(del, ctx: ctx),
                 style: StyleIntent(strike: true))
         } else if let code = child as? InlineCode {
             let theme = ctx.options.theme.inlineCode ?? ctx.options.theme.blockCode ?? ctx.options.theme.code
@@ -464,17 +425,19 @@ private func renderInline(children: [Markup], ctx: RenderContext) -> String {
             out += "\n"
         } else if child is LineBreak {
             out += String(hardBreakMarker)
-        } else if child is InlineHTML {
-            // ignore inline html
-        } else {
-            out += String(describing: child)
+        } else if let image = child as? Image {
+            out += renderInline(image, ctx: ctx, inImage: true)
+        } else if let symbol = child as? SymbolLink {
+            out += symbol.destination ?? ""
+        } else if !(child is InlineHTML) {
+            out += child.plainText
         }
     }
     return out
 }
 
 private func renderLink(_ link: Link, ctx: RenderContext) -> String {
-    let label = renderInline(children: Array(link.inlineChildren), ctx: ctx)
+    let label = renderInline(link, ctx: ctx)
     let url = link.destination ?? ""
     if url.starts(with: "mailto:") { return label }
     if ctx.options.hyperlinks, !url.isEmpty {
@@ -494,19 +457,27 @@ private func wrapCodeLine(_ text: String, width: Int?) -> [String] {
     var current = ""
     var currentWidth = 0
     var out: [String] = []
-    for ch in text {
-        let chWidth = visibleWidth(String(ch))
-        if currentWidth + chWidth > width {
-            out.append(current)
-            current = String(ch)
-            currentWidth = chWidth
-        } else {
-            current.append(ch)
-            currentWidth += chWidth
+    var cursor = text.startIndex
+    while cursor < text.endIndex {
+        // Markdown parsing protects raw controls with zero-width tokens. Never split a token across lines.
+        if case let .complete(end) = scanANSISequence(in: text, from: cursor) {
+            current += text[cursor..<end]
+            cursor = end
+            continue
         }
+        let character = text[cursor]
+        let columns = visibleWidth(String(character))
+        if currentWidth > 0, columns > 0, currentWidth + columns > width {
+            out.append(current)
+            current = ""
+            currentWidth = 0
+        }
+        current.append(character)
+        currentWidth += columns
+        cursor = text.index(after: cursor)
     }
-    if !current.isEmpty { out.append(current) }
-    return out.isEmpty ? [""] : out
+    out.append(current)
+    return out
 }
 
 private func truncateCell(
@@ -549,7 +520,6 @@ private func sliceCellContent(
     var cursor = text.startIndex
     var hasActiveSGR = false
     var activeHyperlinkTerminator: ANSIOSCTerminator?
-    var discardedIncompleteControl = false
 
     scan: while cursor < text.endIndex {
         switch scanANSISequence(in: text, from: cursor) {
@@ -582,8 +552,6 @@ private func sliceCellContent(
             cursor = recovery
             continue
         case .incomplete:
-            discardedIncompleteControl = true
-            cursor = text.endIndex
             break scan
         case .notControl:
             break
@@ -596,11 +564,6 @@ private func sliceCellContent(
         cursor = next
     }
 
-    guard cursor < text.endIndex ||
-        discardedIncompleteControl ||
-        hasActiveSGR ||
-        activeHyperlinkTerminator != nil
-    else { return result }
     if hasActiveSGR {
         result.append("\u{001B}[0m")
     }
@@ -612,12 +575,9 @@ private func sliceCellContent(
 
 private struct VisibleWidthAccumulator {
     private static let representativeScalarLimit = 64
-    private static let representativePrefixCount = 16
-
     private var prefixWidth = 0
     private var trailingWidth = 0
-    private var trailingRepresentative = ""
-    private var usesConservativeBoundary = false
+    private var trailing = ""
 
     mutating func append(_ fragment: String, maximum: Int) -> Bool {
         var candidate = self
@@ -629,75 +589,18 @@ private struct VisibleWidthAccumulator {
     }
 
     private mutating func appendCharacter(_ character: String, maximum: Int) -> Bool {
-        guard !character.isEmpty else { return true }
-        if self.trailingRepresentative.isEmpty {
-            let representative = Self.boundedRepresentative(character)
-            let width = representative.isTruncated ? 2 : visibleWidth(character)
-            guard self.prefixWidth + width <= maximum else { return false }
-            self.trailingWidth = width
-            self.trailingRepresentative = representative.value
-            self.usesConservativeBoundary = representative.isTruncated
-            return true
-        }
-
-        if self.usesConservativeBoundary {
-            return self.appendConservativelySeparated(character, maximum: maximum)
-        }
-
-        let combined = self.trailingRepresentative + character
-        if combined.count == 1 {
-            let representative = Self.boundedRepresentative(combined)
-            let width = representative.isTruncated ? 2 : max(self.trailingWidth, visibleWidth(combined))
-            guard self.prefixWidth + width <= maximum else { return false }
-            self.trailingWidth = width
-            self.trailingRepresentative = representative.value
-            self.usesConservativeBoundary = representative.isTruncated
-        } else {
-            return self.appendConservativelySeparated(character, maximum: maximum)
-        }
-        return true
-    }
-
-    private mutating func appendConservativelySeparated(_ character: String, maximum: Int) -> Bool {
-        let representative = Self.boundedRepresentative(character)
-        let width = representative.isTruncated ? 2 : visibleWidth(character)
-        let prefixWidth = self.prefixWidth + self.trailingWidth
-        guard prefixWidth + width <= maximum else { return false }
-        self.prefixWidth = prefixWidth
+        let combined = self.trailing + character
+        let joinsPrevious = !self.trailing.isEmpty && combined.count == 1
+        let cluster = joinsPrevious ? combined : character
+        let prefix = joinsPrevious ? self.prefixWidth : self.prefixWidth + self.trailingWidth
+        // Charge two columns for a pathological cluster and start a new boundary instead of retaining it.
+        let oversized = cluster.unicodeScalars.count > Self.representativeScalarLimit
+        let width = oversized ? 2 : max(joinsPrevious ? self.trailingWidth : 0, visibleWidth(cluster))
+        guard prefix + width <= maximum else { return false }
+        self.prefixWidth = prefix
         self.trailingWidth = width
-        self.trailingRepresentative = representative.value
-        self.usesConservativeBoundary = representative.isTruncated
+        self.trailing = oversized ? "" : cluster
         return true
-    }
-
-    private static func boundedRepresentative(_ value: String) -> (value: String, isTruncated: Bool) {
-        let suffixCount = Self.representativeScalarLimit - Self.representativePrefixCount
-        var scalarCount = 0
-        var prefix: [Unicode.Scalar] = []
-        prefix.reserveCapacity(Self.representativePrefixCount)
-        var suffix: [Unicode.Scalar] = []
-        suffix.reserveCapacity(suffixCount)
-        for scalar in value.unicodeScalars {
-            if scalarCount < Self.representativePrefixCount {
-                prefix.append(scalar)
-            }
-            if suffix.count == suffixCount {
-                suffix.removeFirst()
-            }
-            suffix.append(scalar)
-            scalarCount += 1
-        }
-        guard scalarCount > Self.representativeScalarLimit else { return (value, false) }
-
-        var result = ""
-        result.reserveCapacity(Self.representativeScalarLimit * 4)
-        for scalar in prefix {
-            result.unicodeScalars.append(scalar)
-        }
-        for scalar in suffix {
-            result.unicodeScalars.append(scalar)
-        }
-        return (result, true)
     }
 }
 
@@ -744,25 +647,17 @@ private func updateANSIState(
         return
     }
 
-    let hyperlinkPrefixLength = if sequence.hasPrefix("\u{001B}]8;") {
-        4
-    } else if sequence.hasPrefix("\u{009D}8;") {
-        3
-    } else {
-        0
+    if let link = hyperlinkState(sequence) {
+        activeHyperlinkTerminator = link.isOpen ? link.terminator : nil
     }
-    guard hyperlinkPrefixLength > 0 else { return }
-    var payload = sequence.dropFirst(hyperlinkPrefixLength)
-    if payload.hasSuffix("\u{0007}") {
-        payload = payload.dropLast()
-    } else if payload.hasSuffix("\u{001B}\\") {
-        payload = payload.dropLast(2)
-    } else if payload.hasSuffix("\u{009C}") {
-        payload = payload.dropLast()
-    }
-    guard let separator = payload.firstIndex(of: ";") else { return }
-    let isOpen = !payload[payload.index(after: separator)...].isEmpty
-    activeHyperlinkTerminator = isOpen ? ansiOSCTerminator(in: sequence) : nil
+}
+
+private func hyperlinkState(_ sequence: Substring) -> (isOpen: Bool, terminator: ANSIOSCTerminator)? {
+    let prefix = sequence.hasPrefix("\u{001B}]8;") ? 4 : sequence.hasPrefix("\u{009D}8;") ? 3 : 0
+    guard prefix > 0, let terminator = ansiOSCTerminator(in: sequence) else { return nil }
+    let payload = sequence.dropFirst(prefix).dropLast(terminator == .stringTerminator ? 2 : 1)
+    guard let separator = payload.firstIndex(of: ";") else { return nil }
+    return (payload.index(after: separator) != payload.endIndex, terminator)
 }
 
 private struct CarriedANSISpan {
@@ -806,12 +701,9 @@ private struct CarriedANSISpan {
             self.applySGR(sequence.dropFirst(sgrPrefix).dropLast())
             return
         }
-        let linkPrefix = sequence.hasPrefix("\u{001B}]8;") ? 4 : sequence.hasPrefix("\u{009D}8;") ? 3 : 0
-        guard linkPrefix > 0, let terminator = ansiOSCTerminator(in: sequence) else { return }
-        let terminatorLength = terminator == .stringTerminator ? 2 : 1
-        let payload = sequence.dropFirst(linkPrefix).dropLast(terminatorLength)
-        guard let separator = payload.firstIndex(of: ";") else { return }
-        self.hyperlink = payload[payload.index(after: separator)...].isEmpty ? nil : (String(sequence), terminator)
+        if let link = hyperlinkState(sequence) {
+            self.hyperlink = link.isOpen ? (String(sequence), link.terminator) : nil
+        }
     }
 
     private static func supportsSubparameters(_ values: [String], code: Int) -> Bool {
@@ -848,40 +740,7 @@ private struct CarriedANSISpan {
                 index += 1
                 continue
             }
-            switch code {
-            case 0: self.attributes.removeAll()
-            case 1...9: self.attributes[code] = value
-            case 10: self.attributes.removeValue(forKey: 10)
-            case 11...19: self.attributes[10] = value
-            case 20: self.attributes[3] = value
-            case 21: self.attributes[4] = value
-            case 22:
-                self.attributes.removeValue(forKey: 1)
-                self.attributes.removeValue(forKey: 2)
-            case 23: self.attributes.removeValue(forKey: 3)
-            case 24: self.attributes.removeValue(forKey: 4)
-            case 25:
-                self.attributes.removeValue(forKey: 5)
-                self.attributes.removeValue(forKey: 6)
-            case 26: self.attributes[26] = value
-            case 27: self.attributes.removeValue(forKey: 7)
-            case 28: self.attributes.removeValue(forKey: 8)
-            case 29: self.attributes.removeValue(forKey: 9)
-            case 30...37, 90...97: self.attributes[30] = value
-            case 39: self.attributes.removeValue(forKey: 30)
-            case 40...47, 100...107: self.attributes[40] = value
-            case 49: self.attributes.removeValue(forKey: 40)
-            case 50: self.attributes.removeValue(forKey: 26)
-            case 51, 52: self.attributes[51] = value
-            case 53: self.attributes[53] = value
-            case 54: self.attributes.removeValue(forKey: 51)
-            case 55: self.attributes.removeValue(forKey: 53)
-            case 59: self.attributes.removeValue(forKey: 58)
-            case 60...64: self.attributes[60] = value
-            case 65: self.attributes.removeValue(forKey: 60)
-            case 73, 74: self.attributes[73] = value
-            case 75: self.attributes.removeValue(forKey: 73)
-            case 38, 48, 58:
+            if [38, 48, 58].contains(code) {
                 let key = code == 38 ? 30 : code == 48 ? 40 : 58
                 if subparts.count > 1 {
                     self.attributes[key] = value
@@ -896,9 +755,36 @@ private struct CarriedANSISpan {
                         continue
                     }
                 }
-            default: break
+            } else {
+                self.applyAttribute(code, value: value)
             }
             index += 1
+        }
+    }
+
+    /// SGR resets target attribute groups. Normal intensity and steady text each clear two attributes.
+    private static let resets: [Int: [Int]] = [
+        10: [10], 22: [1, 2], 23: [3], 24: [4], 25: [5, 6], 27: [7], 28: [8], 29: [9],
+        39: [30], 49: [40], 50: [26], 54: [51], 55: [53], 59: [58], 65: [60], 75: [73],
+    ]
+
+    private mutating func applyAttribute(_ code: Int, value: String) {
+        if let keys = Self.resets[code] {
+            for key in keys { self.attributes.removeValue(forKey: key) }
+            return
+        }
+        switch code {
+        case 0: self.attributes.removeAll()
+        case 1...9, 26, 53: self.attributes[code] = value
+        case 11...19: self.attributes[10] = value
+        case 20: self.attributes[3] = value
+        case 21: self.attributes[4] = value
+        case 30...37, 90...97: self.attributes[30] = value
+        case 40...47, 100...107: self.attributes[40] = value
+        case 51, 52: self.attributes[51] = value
+        case 60...64: self.attributes[60] = value
+        case 73, 74: self.attributes[73] = value
+        default: break
         }
     }
 }
@@ -951,33 +837,20 @@ private func looksLikeDiff(_ text: String) -> Bool {
     return markers >= max(3, Int(Double(nonEmpty.count) * 0.6))
 }
 
-private func isReferenceLikeCode(_ code: CodeBlock) -> Bool {
-    guard code.language == nil else { return false }
-    let stripped = code.code.replacingOccurrences(
-        of: #"^[ \t>]+"#,
-        with: "",
-        options: .regularExpression)
-    return stripped.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") && stripped.contains("]:")
+private func renderReference(_ code: CodeBlock) -> [String]? {
+    guard code.language == nil else { return nil }
+    let stripped = code.code.replacingOccurrences(of: #"^[ \t>]+"#, with: "", options: .regularExpression)
+    guard stripped.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("["), stripped.contains("]:")
+    else { return nil }
+    return [singleLineReference(stripped) + "\n"]
 }
 
-private func renderReferenceLikeCode(_ code: CodeBlock, ctx: RenderContext) -> [String] {
-    let text = code.code
-        .replacingOccurrences(
-            of: #"^[ \t>]+"#,
-            with: "",
-            options: .regularExpression)
-        .replacingOccurrences(
-            of: #"\s+"#,
-            with: " ",
-            options: .regularExpression)
+private func singleLineReference(_ text: String) -> String {
+    text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         .trimmingCharacters(in: .whitespacesAndNewlines)
-    let line = text
-    var out: [String] = []
-    out.append(line + "\n")
-    return out
 }
 
-private func listHasTightSpacing(_ list: ListItemContainer) -> Bool? {
+private func listHasTightSpacing(_ list: ListItemContainer) -> Bool {
     for item in list.listItems {
         let children = Array(item.blockChildren)
         if children.count > 1 { return false } // likely loose
@@ -1024,25 +897,14 @@ private func mergeAdjacentCodeBlocks(_ blocks: [BlockMarkup]) -> [BlockMarkup] {
         if let p = pending { out.append(p); pending = nil }
     }
     for block in blocks {
-        if let code = block as? CodeBlock {
-            if var p = pending, (p.language ?? "") == (code.language ?? "") {
-                let merged = trimTrailingNewlines(p.code) + "\n" + trimTrailingNewlines(code.code)
-                p.code = merged
-                pending = p
+        let code = (block as? CodeBlock) ?? (block as? ListItemContainer).flatMap(flattenCodeList)
+        if let code {
+            if var previous = pending, (previous.language ?? "") == (code.language ?? "") {
+                previous.code = trimTrailingNewlines(previous.code) + "\n" + trimTrailingNewlines(code.code)
+                pending = previous
             } else {
                 flush()
                 pending = code
-            }
-            continue
-        }
-        if let list = block as? ListItemContainer, let flattened = flattenCodeList(list) {
-            if var p = pending, (p.language ?? "") == (flattened.language ?? "") {
-                let merged = trimTrailingNewlines(p.code) + "\n" + trimTrailingNewlines(flattened.code)
-                p.code = merged
-                pending = p
-            } else {
-                flush()
-                pending = flattened
             }
             continue
         }
@@ -1066,16 +928,8 @@ private func mergeReferenceContinuations(_ blocks: [BlockMarkup]) -> [BlockMarku
                let code = blocks[i + 1] as? CodeBlock,
                code.language == nil
             {
-                let continuation = code.code
-                    .replacingOccurrences(
-                        of: #"^[ \t>]+"#,
-                        with: " ",
-                        options: .regularExpression)
-                    .replacingOccurrences(
-                        of: #"\s+"#,
-                        with: " ",
-                        options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let continuation = singleLineReference(
+                    code.code.replacingOccurrences(of: #"^[ \t>]+"#, with: " ", options: .regularExpression))
                 var head = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if head.hasSuffix("\"") { head.removeLast() }
                 let merged = "\(head) \(continuation)".trimmingCharacters(in: .whitespaces)
