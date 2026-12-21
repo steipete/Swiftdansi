@@ -2,16 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## 0.3.3 — Unreleased
+## 0.3.4 — Unreleased
+
+## 0.3.3 — 2026-12-21
+
+**Highlights:** Styles and links no longer spill across table cells or onto quote prefixes when text wraps. Image descriptions and DocC symbols render as text, and negative layout values no longer cause crashes.
 
 ### Fixed
-- Render image alt text and DocC symbol names instead of printing the Markdown syntax tree.
-- Keep ANSI sequences intact when wrapping code and avoid an empty line before a wide character.
-- Prevent crashes from negative widths, table padding and list indentation.
 - Close and restore styles and hyperlinks across wrapped table cells and blockquotes without styling neighboring cells or losing continuation colors; bound hyperlink replay for oversized input. Thanks @SebTardif. #23 #26
+- Render image alt text and DocC symbol names instead of printing the Markdown syntax tree.
+- Prevent crashes from negative widths, table padding and list indentation.
+- Keep ANSI sequences intact when wrapping code and avoid an empty line before a wide character.
 - Account for ordered, task, and custom list marker widths; retain tight spacing, nested code wrapping choices, code indentation and block separators; honor heading width inside quotes. Thanks @SebTardif. #27
 
 ### Changed
+- Refresh the demo package dependencies, update the Linux development container to Swift 6.4.4, and pin pnpm 12.30.1.
 - Pin checksum-verified SwiftFormat 0.64.8 and SwiftLint 0.65.1 in macOS CI instead of installing moving Homebrew versions.
 
 ## 0.3.2 — 2026-11-15
