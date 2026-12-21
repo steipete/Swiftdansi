@@ -1,4 +1,4 @@
-# Swiftdansi 🎨 — Give Markdown a terminal wardrobe.
+# Swiftdansi
 
 [![CI](https://img.shields.io/github/actions/workflow/status/steipete/Swiftdansi/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/steipete/Swiftdansi/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/steipete/Swiftdansi?style=flat-square)](https://github.com/steipete/Swiftdansi/releases/latest)
@@ -10,7 +10,7 @@
   <img src="./swiftdansi.png" alt="Swiftdansi README header" width="1100">
 </p>
 
-Swiftdansi is a Swift package and CLI that renders Markdown as ANSI-styled terminal output. It is for Swift apps and command-line tools that need wrapping, tables, code blocks, themes, or OSC 8 links.
+Swiftdansi renders Markdown as ANSI-styled terminal output from Swift or the command line.
 
 ## Install
 
@@ -63,7 +63,7 @@ The package includes the `swiftdansi` executable. From a source checkout:
 printf '# Hello **terminal**\n' | swift run swiftdansi --no-color
 ```
 
-Input defaults to standard input and output defaults to standard output. Use `--in` and `--out` for files, and run `swift run swiftdansi --help` for the complete flag list. The [demo package](Examples/SwiftdansiCLI) shows a separate executable consuming the library.
+Use `--in` and `--out` for files. File output is plain text. Run `swift run swiftdansi --help` for the complete flag list. The [demo package](Examples/SwiftdansiCLI) shows a separate executable consuming the library.
 
 ## Platforms
 

@@ -16,7 +16,7 @@ private func ansi(for color: String?, background: Bool = false) -> String? {
         return "\u{001B}[\(channel);2;\(r);\(g);\(b)m"
     }
     guard let foreground = namedANSIColors[color.lowercased()] else { return nil }
-    let code = background ? (foreground == 90 ? 100 : foreground + 10) : foreground
+    let code = background ? foreground + 10 : foreground
     return "\u{001B}[\(code)m"
 }
 

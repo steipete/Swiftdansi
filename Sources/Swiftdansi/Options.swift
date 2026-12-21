@@ -44,43 +44,30 @@ struct ResolvedOptions {
 
 func resolve(_ user: RenderOptions, terminal: TerminalContext = .current()) -> ResolvedOptions {
     let wrap = user.wrap ?? true
-    let autoWidth = wrap ? terminal.width ?? 80 : nil
-    let width = user.width ?? autoWidth
+    let terminalWidth = terminal.width.flatMap { $0 > 0 ? $0 : nil } ?? 80
+    let width = user.width.map { max(0, $0) } ?? (wrap ? terminalWidth : nil)
     let color = user.color ?? terminal.isTTY
     let hyperlinks = color ? (user.hyperlinks ?? hyperlinkSupported(
         environment: terminal.environment,
         isTTY: terminal.isTTY)) : false
-    let baseTheme = user.customTheme ?? (user.theme.map { Themes.named($0) } ?? Themes.default)
-    let listIndent = user.listIndent ?? 2
-    let listMarker = user.listMarker ?? "-"
-    let quotePrefix = user.quotePrefix ?? "│ "
-    let tableBorder = user.tableBorder ?? .unicode
-    let tablePadding = user.tablePadding ?? 1
-    let tableDense = user.tableDense ?? false
-    let tableTruncate = user.tableTruncate ?? true
-    let tableEllipsis = user.tableEllipsis ?? "…"
-    let codeBox = user.codeBox ?? true
-    let codeGutter = user.codeGutter ?? false
-    let codeWrap = user.codeWrap ?? true
-
     return ResolvedOptions(
         wrap: wrap,
         width: width,
         color: color,
         hyperlinks: hyperlinks,
-        theme: baseTheme,
+        theme: user.customTheme ?? Themes.named(user.theme ?? .default),
         highlighter: user.highlighter,
-        listIndent: listIndent,
-        listMarker: listMarker,
-        quotePrefix: quotePrefix,
-        tableBorder: tableBorder,
-        tablePadding: tablePadding,
-        tableDense: tableDense,
-        tableTruncate: tableTruncate,
-        tableEllipsis: tableEllipsis,
-        codeBox: codeBox,
-        codeGutter: codeGutter,
-        codeWrap: codeWrap)
+        listIndent: max(0, user.listIndent ?? 2),
+        listMarker: user.listMarker ?? "-",
+        quotePrefix: user.quotePrefix ?? "│ ",
+        tableBorder: user.tableBorder ?? .unicode,
+        tablePadding: max(0, user.tablePadding ?? 1),
+        tableDense: user.tableDense ?? false,
+        tableTruncate: user.tableTruncate ?? true,
+        tableEllipsis: user.tableEllipsis ?? "…",
+        codeBox: user.codeBox ?? true,
+        codeGutter: user.codeGutter ?? false,
+        codeWrap: user.codeWrap ?? true)
 }
 
 func terminalWidth(environment: [String: String], detectedWidth: Int?) -> Int? {

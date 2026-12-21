@@ -3,6 +3,27 @@ import Testing
 
 struct LayoutBoundaryTests {
     @Test
+    func `wrapped code ignores control width`() {
+        let colored = "\u{001B}[31mabcd1234\u{001B}[0m"
+        let code = "```\n\(colored)\n```"
+        #expect(strip(code, options: RenderOptions(width: 4)) == "abcd\n1234\n\n")
+        let highlighted = render(code, options: RenderOptions(width: 4, color: true, highlighter: { line, _ in line }))
+        #expect(highlighted == "\u{001B}[31mabcd\n1234\u{001B}[0m\n\n")
+        #expect(strip("```\n界a\n```", options: RenderOptions(width: 1)) == "界\na\n\n")
+    }
+
+    @Test
+    func `negative layout dimensions`() {
+        let options = RenderOptions(width: .min, listIndent: .min, tablePadding: -1)
+        let resolved = resolve(options)
+        #expect(resolved.width == 0)
+        #expect(resolved.listIndent == 0)
+        #expect(resolved.tablePadding == 0)
+        let terminal = TerminalContext(environment: [:], isTTY: false, width: -1)
+        #expect(resolve(RenderOptions(), terminal: terminal).width == 80)
+    }
+
+    @Test
     func `orphan phrases do not overflow blockquote content width`() {
         let out = strip(
             "> go with a kitten",
@@ -98,6 +119,15 @@ struct HeadingAndLinkBoundaryTests {
 }
 
 struct SGRReplayBoundaryTests {
+    @Test(arguments: ["1;2;22", "5;6;25", "11;10", "52;54", "64;65", "74;75", "48;5;42;49"])
+    func `reset attribute groups`(_ parameters: String) throws {
+        let out = render(
+            "> \u{001B}[\(parameters)mfirst  \n> second",
+            options: RenderOptions(wrap: false, color: true, quotePrefix: ""))
+        let continuation = try #require(out.split(separator: "\n").last)
+        #expect(continuation.hasSuffix("\u{001B}[0msecond"))
+    }
+
     @Test(arguments: ["38:2::255:0:0", "38:2:255:0:0", "38:5:196", "4:3"])
     func `supported subparameters continue across lines`(parameters: String) throws {
         let control = "\u{001B}[\(parameters)m"

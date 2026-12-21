@@ -78,39 +78,22 @@ public struct SwiftdansiCommand: ParsableCommand {
     public init() {}
 
     var renderOptions: RenderOptions {
-        var options = RenderOptions()
-        options.wrap = !self.noWrap
-        options.width = self.width
-        options.color = self.noColor || self.out != nil ? false : nil
-        if self.forceLinks {
-            options.hyperlinks = true
-        } else if self.noLinks {
-            options.hyperlinks = false
-        }
-        options.theme = self.theme
-        options.listIndent = self.listIndent
-        options.quotePrefix = self.quotePrefix
-        options.tableBorder = self.tableBorder
-        options.tablePadding = self.tablePadding
-        options.tableDense = self.tableDense
-        if let tableTruncate {
-            options.tableTruncate = tableTruncate
-        } else {
-            options.tableTruncate = !self.noTableTruncate
-        }
-        options.tableEllipsis = self.tableEllipsis
-        if let codeWrap {
-            options.codeWrap = codeWrap
-        } else {
-            options.codeWrap = !self.noCodeWrap
-        }
-        if let codeBox {
-            options.codeBox = codeBox
-        } else {
-            options.codeBox = !self.noCodeBox
-        }
-        options.codeGutter = self.codeGutter
-        return options
+        RenderOptions(
+            wrap: !self.noWrap,
+            width: self.width,
+            hyperlinks: self.forceLinks ? true : self.noLinks ? false : nil,
+            color: self.noColor || self.out != nil ? false : nil,
+            theme: self.theme,
+            listIndent: self.listIndent,
+            quotePrefix: self.quotePrefix,
+            tableBorder: self.tableBorder,
+            tablePadding: self.tablePadding,
+            tableDense: self.tableDense,
+            tableTruncate: self.tableTruncate ?? !self.noTableTruncate,
+            tableEllipsis: self.tableEllipsis,
+            codeBox: self.codeBox ?? !self.noCodeBox,
+            codeGutter: self.codeGutter,
+            codeWrap: self.codeWrap ?? !self.noCodeWrap)
     }
 
     public func run() throws {
@@ -130,9 +113,9 @@ public struct SwiftdansiCommand: ParsableCommand {
 
         if let outPath = out {
             try output.write(to: URL(fileURLWithPath: outPath), atomically: true, encoding: .utf8)
-        } else if let data = output.data(using: .utf8) {
+        } else {
             do {
-                try FileHandle.standardOutput.write(contentsOf: data)
+                try FileHandle.standardOutput.write(contentsOf: Data(output.utf8))
             } catch {
                 guard isBrokenPipe(error) else {
                     throw error

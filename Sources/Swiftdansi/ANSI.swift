@@ -74,10 +74,7 @@ func strippingANSISequences(_ text: String) -> String {
         switch scanANSISequence(in: text, from: cursor) {
         case let .complete(sequenceEnd):
             cursor = sequenceEnd
-        case let .completeWithSuffix(sequenceEnd, _, suffix):
-            result.append(contentsOf: suffix)
-            cursor = sequenceEnd
-        case let .recovered(sequenceEnd, suffix):
+        case let .completeWithSuffix(sequenceEnd, _, suffix), let .recovered(sequenceEnd, suffix):
             result.append(contentsOf: suffix)
             cursor = sequenceEnd
         case let .malformed(recovery):
@@ -100,9 +97,7 @@ func preservingCompleteANSISequences(_ text: String) -> String {
     var cursor = text.startIndex
     while cursor < text.endIndex {
         switch scanANSISequence(in: text, from: cursor) {
-        case let .complete(sequenceEnd):
-            cursor = sequenceEnd
-        case let .completeWithSuffix(sequenceEnd, _, _):
+        case let .complete(sequenceEnd), let .completeWithSuffix(sequenceEnd, _, _):
             cursor = sequenceEnd
         case .recovered, .malformed, .incomplete:
             // Rebuild plain output for malformed or incomplete controls so generated styles
@@ -123,7 +118,7 @@ struct ANSISequenceProtection {
 
     func restoringSequences(in rendered: String) -> String {
         let output = self.decodingProtectedSequences(in: rendered).text
-        if self.truncationToken != nil || self.requiresPlainOutput {
+        if self.requiresPlainOutput {
             return strippingANSISequences(output)
         }
         return output

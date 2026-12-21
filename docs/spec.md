@@ -29,10 +29,11 @@ Goal: Swift 6.2 Markdown → ANSI renderer and CLI, mirroring Markdansi behavior
 - Handles SIGPIPE for filter-style use.
 
 ## Behavior & Rules
-- Uses swift-markdown AST; ignores inline HTML; treats `mailto:` links as plain text.
+- Shows image alt text and DocC symbol names, ignores inline HTML and displays only the label for `mailto:` links.
+- Negative widths, list indentation and table padding are treated as zero. Automatic width falls back to 80 columns if terminal detection and `COLUMNS` supply no positive value.
 - Hyperlinks: OSC‑8 when enabled and color is on; otherwise falls back to underlined label plus `(url)` suffix.
 - Wrapping: word-wrap on spaces using display width; soft breaks collapse to spaces (indent trimmed) unless adjacent to definitions; preserves hard breaks; width ignored when `wrap=false`. Wrap tries to avoid orphaned trailing articles/prepositions when possible.
-- Code blocks: optional box with label, optional line-number gutter; wraps lines when `codeWrap=true` except for diff-like blocks; single-line blocks omit the box.
+- Code blocks can include a language label and line numbers. Single-line blocks omit the box. With wrapping and `codeWrap` enabled, non-diff code wraps by display width. ANSI controls stay intact and a wide character can occupy a line on its own.
 - Tables: unicode/ascii/none borders, padding, alignment from GFM markers, optional truncation with ellipsis; width balancing shrinks widest columns until fit.
 - Lists: supports ordered/unordered and task checkboxes; tight rendering by default. Wrapping reserves the full visible marker width, and nested code blocks retain their own wrapping rules.
 - Blockquotes: wraps with styled prefix (`│ `).

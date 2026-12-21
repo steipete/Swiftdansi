@@ -99,6 +99,16 @@ struct ANSIRenderingSafetyTests {
 
 struct RenderingTests {
     @Test
+    func `image and symbol text`() {
+        let markdown = "![A *label*](image.png) and ``Swift.String``"
+        #expect(strip(markdown) == "A label and Swift.String\n")
+        #expect(strip("[![badge](badge.svg)](https://example.com)") == "badge (https://example.com)\n")
+        let nested = "![See *[the guide](/guide)*](diagram.png)"
+        #expect(strip(nested) == "See the guide\n")
+        #expect(render(nested, options: RenderOptions(hyperlinks: true, color: true)) == "See the guide\n")
+    }
+
+    @Test
     func `nested strong keeps the surrounding italic`() {
         let out = render("*hello **world** there*", options: RenderOptions(wrap: false, color: true))
         let italic = "\u{001B}[3m"
@@ -170,7 +180,7 @@ struct RenderingTests {
         let plain = render(
             "[x](https://example.com)",
             options: RenderOptions(wrap: false, hyperlinks: true, color: false))
-        #expect(plain.contains("(https://example.com)"))
+        #expect(plain == "x (https://example.com)\n")
         #expect(!plain.contains("\u{001B}]8;;"))
     }
 
@@ -181,18 +191,6 @@ struct RenderingTests {
         #expect(out.contains("┌"))
         #expect(out.contains("[swift]"))
         #expect(out.contains("let x = 1"))
-    }
-
-    @Test
-    func `table renders`() {
-        let md = """
-        | h1 | h2 |
-        | --- | --- |
-        | a | b |
-        """
-        let out = strip(md, options: RenderOptions(wrap: true, width: 40))
-        #expect(out.contains("h1"))
-        #expect(out.contains("a"))
     }
 
     @Test
@@ -362,7 +360,9 @@ struct RenderingTests {
         let lines = out.split(separator: "\n")
         #expect(lines.first?.hasPrefix("1") == true)
     }
+}
 
+struct TableRenderingTests {
     @Test
     func `table alignment and truncate`() {
         let md = """
@@ -436,13 +436,12 @@ struct RenderingTests {
     }
 
     @Test
-    func `mailto not hyperlinked in table`() {
-        let md = """
-        | File | Size |
-        | --- | --- |
-        | icon_16x16@2x.png | 32 |
-        """
-        let out = strip(md, options: RenderOptions(wrap: true, width: 40, tableTruncate: false))
+    func `mailto in table keeps only label`() {
+        let out = render(
+            "| File |\n| --- |\n| [email](mailto:hi@example.org) |",
+            options: RenderOptions(hyperlinks: true, color: true))
+        #expect(out.contains("email"))
+        #expect(!out.contains("mailto:"))
         #expect(!out.contains("\u{001B}]8;;"))
     }
 
@@ -841,7 +840,9 @@ struct RenderingTests {
         #expect(out.contains("┌"))
         #expect(out.contains("│   a    │"))
     }
+}
 
+struct ThemeAndCommandTests {
     @Test
     func `theme default colors`() {
         let ansi = render("`inline`\n\n```\nblock\n```\n\n# H", options: RenderOptions(wrap: false, color: true))
@@ -866,10 +867,17 @@ struct RenderingTests {
     }
 
     @Test
-    func `cli force links overrides no color`() throws {
-        let cmd = try SwiftdansiCommand.parse(["--force-links", "--no-color"])
-        #expect(cmd.forceLinks)
-        #expect(cmd.noColor)
+    func `cli option precedence`() throws {
+        let command = try SwiftdansiCommand.parse([
+            "--force-links", "--no-links", "--no-color", "--code-box", "true", "--no-code-box",
+            "--code-wrap", "true", "--no-code-wrap", "--table-truncate", "true", "--no-table-truncate",
+        ])
+        let options = command.renderOptions
+        #expect(options.hyperlinks == true)
+        #expect(!resolve(options).hyperlinks)
+        #expect(options.codeBox == true)
+        #expect(options.codeWrap == true)
+        #expect(options.tableTruncate == true)
     }
 
     @Test
@@ -955,7 +963,7 @@ struct RenderingTests {
         let md = "----"
         let out = strip(md, options: RenderOptions(wrap: true, width: 10))
         let line = out.split(separator: "\n").first ?? ""
-        #expect(line.count <= 40)
+        #expect(line == String(repeating: "—", count: 10))
     }
 
     @Test
@@ -1007,10 +1015,9 @@ struct RenderingTests {
     }
 
     @Test
-    func `loose list has blank line`() {
-        let out = strip("- item 1\n\n- item 2", options: RenderOptions())
-        let blanks = out.split(separator: "\n", omittingEmptySubsequences: false).count(where: { $0.isEmpty })
-        #expect(blanks > 0)
+    func `loose list separates items`() {
+        let out = strip("- first\n\n  second\n- third")
+        #expect(out == "- first\n  second\n\n- third\n\n")
     }
 
     @Test
@@ -1036,21 +1043,6 @@ struct RenderingTests {
         let out = strip(md, options: RenderOptions(wrap: true, width: 60, tableTruncate: false))
         #expect(out.contains("icon_16x16.png"))
         #expect(out.contains("https://example.com/icon.png"))
-    }
-
-    @Test
-    func `hyperlink osc emitted when color on`() {
-        let out = render("[x](https://example.com)", options: RenderOptions(wrap: false, hyperlinks: true, color: true))
-        #expect(out.contains("\u{001B}]8;;https://example.com"))
-    }
-
-    @Test
-    func `hyperlink disabled when color off`() {
-        let out = render(
-            "[x](https://example.com)",
-            options: RenderOptions(wrap: false, hyperlinks: true, color: false))
-        #expect(!out.contains("\u{001B}]8;;"))
-        #expect(out.contains("(https://example.com)"))
     }
 
     @Test
@@ -1148,17 +1140,6 @@ struct RenderingTests {
     func `terminal context recognizes pipe is not a tty`() {
         let pipe = Pipe()
         #expect(TerminalContext.current(stream: pipe.fileHandleForWriting).isTTY == false)
-    }
-
-    @Test
-    func `definition rendering`() {
-        let md = "Body line.\n[1]: https://example.com \"Title\"\nNext."
-        let out = render(md, options: RenderOptions(wrap: true, color: false))
-        let lines = out.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines.first == "Body line.")
-        #expect(lines.dropFirst().first?.isEmpty == true) // blank line before footer definition
-        #expect(lines.contains("[1]: https://example.com \"Title\""))
-        #expect(lines.contains("Next."))
     }
 
     @Test
@@ -1277,14 +1258,5 @@ struct RenderingTests {
         let out = render(md, options: RenderOptions(wrap: true, hyperlinks: false, color: false))
         #expect(out.trimmingCharacters(in: .whitespacesAndNewlines) == expected
             .trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    @Test
-    func `snapshot hyperlink on off matches markdansi`() {
-        let md = "[x](https://example.com)"
-        let osc = render(md, options: RenderOptions(wrap: false, hyperlinks: true, color: true))
-        let plain = render(md, options: RenderOptions(wrap: false, hyperlinks: true, color: false))
-        #expect(osc.contains("\u{001B}]8;;https://example.com"))
-        #expect(plain.trimmingCharacters(in: .whitespacesAndNewlines) == "x (https://example.com)")
     }
 }
