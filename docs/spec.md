@@ -24,6 +24,8 @@ Goal: Swift 6.2 Markdown → ANSI renderer and CLI, mirroring Markdansi behavior
 
 ### CLI
 `swiftdansi [--in FILE] [--out FILE] [--width N] [--no-wrap] [--no-color] [--no-links] [--force-links] [--theme ...] [--list-indent N] [--quote-prefix STR] [--table-border ascii|unicode|none] [--table-padding N] [--table-dense] [--table-truncate BOOL] [--no-table-truncate] [--table-ellipsis STR] [--code-wrap BOOL] [--no-code-wrap] [--code-box BOOL] [--no-code-box] [--code-gutter]`
+- `--version` prints the release version and exits.
+- Explicit input and output paths must contain a non-whitespace character. Spaces in filenames are preserved.
 - Input: stdin when `--in` missing or `-`.
 - Output: stdout unless `--out` provided.
 - Handles SIGPIPE for filter-style use.

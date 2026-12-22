@@ -29,7 +29,7 @@ private func printUsage() {
     Swiftdansi Demo (Swift 6.2)
 
     Usage:
-      swift run SwiftdansiDemo -- [options] [path]
+      swift run SwiftdansiDemo [options] [--] [path]
 
     Options:
       --theme <default|dim|bright|solarized|monochrome|contrast>
@@ -106,6 +106,10 @@ while index < args.count {
 
 let input: String
 if let path = inputPath {
+    guard !path.allSatisfy(\.isWhitespace) else {
+        printError("Input file path must not be blank.")
+        exit(64)
+    }
     do {
         input = try String(contentsOfFile: path, encoding: .utf8)
     } catch {

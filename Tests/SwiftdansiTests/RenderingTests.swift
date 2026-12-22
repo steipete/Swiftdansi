@@ -866,6 +866,19 @@ struct ThemeAndCommandTests {
         #expect(out.contains("CODE"))
     }
 
+    @Test(arguments: ["--in", "--out"], ["", "   ", "\t\n", "\u{00A0}"])
+    func `cli rejects blank paths`(flag: String, value: String) {
+        #expect(throws: (any Error).self) { try SwiftdansiCommand.parse([flag, value]) }
+    }
+
+    @Test(arguments: ["--in", "--out"])
+    func `cli requires explicit file values`(flag: String) throws {
+        #expect(throws: (any Error).self) { try SwiftdansiCommand.parse([flag]) }
+        #expect(throws: (any Error).self) { try SwiftdansiCommand.parse([flag, "--no-color"]) }
+        let command = try SwiftdansiCommand.parse([flag, " file "])
+        #expect((flag == "--in" ? command.in : command.out) == " file ")
+    }
+
     @Test
     func `cli option precedence`() throws {
         let command = try SwiftdansiCommand.parse([

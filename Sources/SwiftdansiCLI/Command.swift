@@ -10,7 +10,8 @@ import Glibc
 public struct SwiftdansiCommand: ParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "swiftdansi",
-        abstract: "Markdown to ANSI renderer.")
+        abstract: "Markdown to ANSI renderer.",
+        version: "0.3.3")
 
     @Option(help: "Input file (default: stdin). Use - for stdin explicitly.")
     public var `in`: String?
@@ -76,6 +77,14 @@ public struct SwiftdansiCommand: ParsableCommand {
     public var codeGutter: Bool = false
 
     public init() {}
+
+    public func validate() throws {
+        for (flag, path) in [("--in", self.in), ("--out", self.out)] {
+            if let path, path.allSatisfy(\.isWhitespace) {
+                throw ValidationError("\(flag) requires a nonblank file path.")
+            }
+        }
+    }
 
     var renderOptions: RenderOptions {
         RenderOptions(

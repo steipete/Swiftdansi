@@ -8,7 +8,8 @@ publication. Executable examples are built from source, not distributed binaries
 
 ## Prepare and rehearse
 
-Set `.release-version` to the version being prepared and finalize exactly one
+Set `.release-version` and the command version in `Sources/SwiftdansiCLI/Command.swift`
+to the version being prepared and finalize exactly one
 `## X.Y.Z - YYYY-MM-DD` changelog section for it. Brackets around the version and
 an em dash before the date are accepted. Preserve the next `Unreleased` section.
 `.release-version` stays at the latest released version until release preparation;
@@ -40,4 +41,4 @@ checksums. There is no local publishing fallback; the workflow owns publication.
 
 `package.json` is a private pnpm development wrapper, not an npm package. The
 `swiftdansi` executable ships as Swift source; the release helper also smoke-tests
-its stdin rendering. `.release-version` is the only package release version.
+its stdin rendering. `scripts/verify-release.sh` checks that `--version` matches `.release-version`.
