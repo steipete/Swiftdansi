@@ -194,10 +194,11 @@ struct RenderingTests {
     }
 
     @Test
-    func `long url overflows when wrapped`() {
+    func `long url stays within width when wrapped`() {
         let url = "https://example.com/averylongpathwithoutspaces"
-        let out = strip(url, options: RenderOptions(wrap: true, width: 10))
-        #expect(out.contains(url))
+        let lines = strip(url, options: RenderOptions(wrap: true, width: 10)).split(separator: "\n")
+        #expect(lines.allSatisfy { visibleWidth(String($0)) <= 10 })
+        #expect(lines.joined() == url)
     }
 
     @Test
@@ -464,7 +465,7 @@ struct TableRenderingTests {
         | Supercalifragilistic |
         """
         let out = strip(md, options: RenderOptions(wrap: true, width: 10, tableTruncate: false))
-        #expect(out.contains("Supercalifragilistic"))
+        #expect(out.filter(\.isLetter).contains("Supercalifragilistic"))
         #expect(!out.contains("…"))
     }
 

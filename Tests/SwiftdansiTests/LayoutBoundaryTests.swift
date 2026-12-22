@@ -32,6 +32,27 @@ struct LayoutBoundaryTests {
         #expect(out.contains("kitten"))
     }
 
+    @Test(arguments: ["", "# ", "- ", "> ", "| A |\n| --- |\n| "])
+    func `text without spaces stays within width`(prefix: String) {
+        let text = "日本語の説明を省略しない表示にする"
+        let out = strip(prefix + text, options: RenderOptions(width: 12, tableTruncate: false))
+        #expect(out.split(separator: "\n").allSatisfy { visibleWidth(String($0)) <= 12 })
+        #expect(out.filter(\.isLetter).contains(text))
+    }
+
+    @Test
+    func `last fragment of an overlong word can share a line`() {
+        #expect(wrapText("abcdefghijk next", width: 10, wrap: true) == ["abcdefghij", "k next"])
+        #expect(wrapText("x abcdefghijk next", width: 10, wrap: true) == ["x", "abcdefghij", "k next"])
+        #expect(wrapText("abcdefghijk next", width: 10, wrap: false) == ["abcdefghijk next"])
+    }
+
+    @Test
+    func `splitting styled text keeps controls before combining marks intact`() {
+        let out = render("> `abc`\u{0301}defgh", options: RenderOptions(width: 6, color: true))
+        #expect(stripANSI(out) == "│ abc\u{0301}d\n│ efgh\n")
+    }
+
     @Test
     func `list code preserves indentation and nested text alignment`() {
         let code = "- example\n\n  ```python\n  if ready:\n      run()\n  ```"
