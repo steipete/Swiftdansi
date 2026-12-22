@@ -63,7 +63,9 @@ The package includes the `swiftdansi` executable. From a source checkout:
 printf '# Hello **terminal**\n' | swift run swiftdansi --no-color
 ```
 
-Use `--in` and `--out` for files. File output is plain text. Run `swift run swiftdansi --help` for the complete flag list. The [demo package](Examples/SwiftdansiCLI) shows a separate executable consuming the library.
+Use `--in` and `--out` for files. Both require a nonblank path. Omit them for standard input and output. File output is plain text.
+
+Run `swift run swiftdansi --version` for the version or `swift run swiftdansi --help` for the complete flag list. The [demo package](Examples/SwiftdansiCLI) shows a separate executable consuming the library.
 
 ## Platforms
 

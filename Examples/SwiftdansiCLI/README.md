@@ -9,7 +9,7 @@ From this folder:
 swift run SwiftdansiDemo --theme bright --width 48
 ```
 
-Pass a markdown file:
+Omit the path for the built-in sample. An explicit path must contain a non-whitespace character. To render a Markdown file, run
 
 ```
 swift run SwiftdansiDemo --plain ../../README.md
