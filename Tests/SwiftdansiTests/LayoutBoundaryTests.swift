@@ -41,6 +41,12 @@ struct LayoutBoundaryTests {
     }
 
     @Test
+    func `splitting styled text keeps controls before combining marks intact`() {
+        let out = render("> `abc`\u{0301}defgh", options: RenderOptions(width: 6, color: true))
+        #expect(stripANSI(out) == "│ abc\u{0301}d\n│ efgh\n")
+    }
+
+    @Test
     func `list code preserves indentation and nested text alignment`() {
         let code = "- example\n\n  ```python\n  if ready:\n      run()\n  ```"
         let out = strip(code, options: RenderOptions(wrap: false, color: false, codeBox: false))
