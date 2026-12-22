@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## 0.3.4 — Unreleased
 
+### Added
+- Show the installed CLI version with `swiftdansi --version`.
+
+### Fixed
+- Reject blank input and output paths before reading or writing files, including demo input paths.
+- Wrap long URLs and text without spaces to the available display width in paragraphs, headings, lists, quotes and tables. Thanks @nnabeyang. #31
+
 ## 0.3.3 — 2026-12-21
 
 **Highlights:** Styles and links no longer spill across table cells or onto quote prefixes when text wraps. Image descriptions and DocC symbols render as text, and negative layout values no longer cause crashes.

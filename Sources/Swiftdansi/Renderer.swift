@@ -452,7 +452,7 @@ private func renderLink(_ link: Link, ctx: RenderContext) -> String {
 
 // MARK: - Helpers
 
-private func wrapCodeLine(_ text: String, width: Int?) -> [String] {
+func wrapCodeLine(_ text: String, width: Int?) -> [String] {
     guard let width, width > 0 else { return [text] }
     var current = ""
     var currentWidth = 0
@@ -460,21 +460,20 @@ private func wrapCodeLine(_ text: String, width: Int?) -> [String] {
     var cursor = text.startIndex
     while cursor < text.endIndex {
         // Markdown parsing protects raw controls with zero-width tokens. Never split a token across lines.
-        if case let .complete(end) = scanANSISequence(in: text, from: cursor) {
-            current += text[cursor..<end]
-            cursor = end
-            continue
+        let end = switch scanANSISequence(in: text, from: cursor) {
+        case let .complete(end), let .completeWithSuffix(end, _, _): end
+        default: text.index(after: cursor)
         }
-        let character = text[cursor]
-        let columns = visibleWidth(String(character))
+        let unit = text[cursor..<end]
+        let columns = visibleWidth(String(unit))
         if currentWidth > 0, columns > 0, currentWidth + columns > width {
             out.append(current)
             current = ""
             currentWidth = 0
         }
-        current.append(character)
+        current += unit
         currentWidth += columns
-        cursor = text.index(after: cursor)
+        cursor = end
     }
     out.append(current)
     return out
