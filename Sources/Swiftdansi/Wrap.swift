@@ -12,7 +12,7 @@ public func stripANSI(_ text: String) -> String {
     strippingANSISequences(text)
 }
 
-/// Wrap a paragraph string on spaces to the given width. Words longer than width overflow.
+/// Wrap a paragraph string on spaces to the given width. Words longer than width are split.
 public func wrapText(_ text: String, width: Int, wrap: Bool) -> [String] {
     guard wrap, width > 0 else { return [text] }
     let tokens = text.matches(of: /(\s+|\S+)/).map { String($0.0) }
@@ -67,7 +67,7 @@ public func wrapText(_ text: String, width: Int, wrap: Bool) -> [String] {
     }
     if !current.isEmpty { lines.append(trimEndSpaces(current)) }
     if lines.isEmpty { lines.append("") }
-    return lines
+    return lines.flatMap { visibleWidth($0) > width ? wrapCodeLine($0, width: width) : [$0] }
 }
 
 /// Wrap text accounting for a prefix width (e.g., quote marker).

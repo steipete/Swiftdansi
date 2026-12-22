@@ -452,7 +452,7 @@ private func renderLink(_ link: Link, ctx: RenderContext) -> String {
 
 // MARK: - Helpers
 
-private func wrapCodeLine(_ text: String, width: Int?) -> [String] {
+func wrapCodeLine(_ text: String, width: Int?) -> [String] {
     guard let width, width > 0 else { return [text] }
     var current = ""
     var currentWidth = 0

@@ -32,6 +32,14 @@ struct LayoutBoundaryTests {
         #expect(out.contains("kitten"))
     }
 
+    @Test(arguments: ["", "# ", "- ", "> ", "| A |\n| --- |\n| "])
+    func `text without spaces stays within width`(prefix: String) {
+        let text = "日本語の説明を省略しない表示にする"
+        let out = strip(prefix + text, options: RenderOptions(width: 12, tableTruncate: false))
+        #expect(out.split(separator: "\n").allSatisfy { visibleWidth(String($0)) <= 12 })
+        #expect(out.filter(\.isLetter).contains(text))
+    }
+
     @Test
     func `list code preserves indentation and nested text alignment`() {
         let code = "- example\n\n  ```python\n  if ready:\n      run()\n  ```"
