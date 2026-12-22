@@ -11,7 +11,7 @@ public struct SwiftdansiCommand: ParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "swiftdansi",
         abstract: "Markdown to ANSI renderer.",
-        version: "0.3.3")
+        version: "0.4.0")
 
     @Option(help: "Input file (default: stdin). Use - for stdin explicitly.")
     public var `in`: String?
