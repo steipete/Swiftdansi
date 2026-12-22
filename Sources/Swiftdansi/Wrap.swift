@@ -44,6 +44,15 @@ public func wrapText(_ text: String, width: Int, wrap: Bool) -> [String] {
     for token in tokens {
         let w = visibleWidth(token)
         let isSpace = token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if w > width, !isSpace {
+            let previous = trimEndSpaces(current)
+            if !previous.isEmpty { lines.append(previous) }
+            let chunks = wrapCodeLine(token, width: width)
+            lines.append(contentsOf: chunks.dropLast())
+            current = chunks.last ?? ""
+            currentWidth = visibleWidth(current)
+            continue
+        }
         if !current.isEmpty, currentWidth + w > width, !isSpace {
             let nextWord = token.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression)
             let currentNoTrail = trimEndSpaces(current)
@@ -67,7 +76,7 @@ public func wrapText(_ text: String, width: Int, wrap: Bool) -> [String] {
     }
     if !current.isEmpty { lines.append(trimEndSpaces(current)) }
     if lines.isEmpty { lines.append("") }
-    return lines.flatMap { visibleWidth($0) > width ? wrapCodeLine($0, width: width) : [$0] }
+    return lines
 }
 
 /// Wrap text accounting for a prefix width (e.g., quote marker).

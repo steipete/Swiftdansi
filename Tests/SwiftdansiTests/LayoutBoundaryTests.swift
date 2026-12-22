@@ -41,6 +41,13 @@ struct LayoutBoundaryTests {
     }
 
     @Test
+    func `last fragment of an overlong word can share a line`() {
+        #expect(wrapText("abcdefghijk next", width: 10, wrap: true) == ["abcdefghij", "k next"])
+        #expect(wrapText("x abcdefghijk next", width: 10, wrap: true) == ["x", "abcdefghij", "k next"])
+        #expect(wrapText("abcdefghijk next", width: 10, wrap: false) == ["abcdefghijk next"])
+    }
+
+    @Test
     func `splitting styled text keeps controls before combining marks intact`() {
         let out = render("> `abc`\u{0301}defgh", options: RenderOptions(width: 6, color: true))
         #expect(stripANSI(out) == "│ abc\u{0301}d\n│ efgh\n")
